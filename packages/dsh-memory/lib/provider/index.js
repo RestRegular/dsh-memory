@@ -3735,6 +3735,18 @@ export class LocalMemoryService                             {
         }
       }
     }
+    // 0.53.0：contradicts 目标按完整 id 跨作用域校验，任一找不到就拒绝（不部分写入）。
+    const rawContradicts = (input                                               ).contradicts
+    if (Array.isArray(rawContradicts)) {
+      for (const target of rawContradicts) {
+        if (typeof target !== 'string' || target === '') {
+          throw memoryError('CONTRADICTS_INVALID', 'contradicts 目标必须是完整的记录 id')
+        }
+        if (!this.findById(target)) {
+          throw memoryError('CONTRADICTS_UNKNOWN', `contradicts target ${target} not found in any scope`)
+        }
+      }
+    }
     // 状态型记忆(state)默认带 TTL:写入时算一次绝对 expiresAt,读取时只比较时间。
     // 显式 expiresAt 优先;ttlMs 对任何 kind 都生效(便于测试/特殊用途)。
     const timing = input                                                              
@@ -4495,6 +4507,67 @@ export class LocalMemoryService                             {
     this.store.scheduleFlush()
     void this.embedRecord(next).catch(() => {})
     return { record: next, superseded: old.id }
+  }
+
+  /**
+   * 0.53.0：反查「被哪条记录标记为冲突」——全作用域只读扫描，给面板与工具展示。
+   * 返回 { 目标 id → 声明冲突的记录 id[] }；一条可被多条标记。
+   */
+  contradictsMap()                           {
+    const out                           = {}
+    for (const store of this.store.allScopes()) {
+      for (const record of store.records.values()) {
+        const ids = (record                                            ).contradicts
+        if (!Array.isArray(ids)) continue
+        for (const id of ids) {
+          if (typeof id !== 'string' || id === '') continue
+          if (!Array.isArray(out[id])) out[id] = []
+          if (!out[id] .includes(record.id)) out[id] .push(record.id)
+        }
+      }
+    }
+    return out
+  }
+
+  /**
+   * 0.53.0：单条 / 批量迁移——直接改记录本体所在 scope，不用 supersedes（不分裂版本）。
+   * 保留原 id / 正文 / 时间戳 / 关系字段；向量维度匹配时一起搬，迁空的 scope 留待 flush 清理。
+   * 按完整 id 在全部 scope 查找；目标 scope 必须已存在（不隐式创建新作用域）。
+   */
+  moveRecords(input                               )                                         {
+    const targetScope = this.canonicalScope(input.to)
+    if (this.archivedScopeKeys().has(targetScope)) {
+      throw memoryError('MOVE_TARGET_ARCHIVED', `target scope ${targetScope} is archived`)
+    }
+    // 目标 scope 可能还没加载（peek 只认已加载/已发现）：先发现，再按需创建。
+    // 迁移本身就是一次写，落到新 scope 是合理的（与 save 新建作用域一致）。
+    this.discoverScopes()
+    const target = this.store.scope(targetScope)
+    const moved           = []
+    const missing           = []
+    for (const token of input.ids) {
+      if (typeof token !== 'string' || token === '') continue
+      let found                                                         
+      for (const store of this.store.allScopes()) {
+        const rec = store.records.get(token)
+        if (rec !== undefined) { found = { store, record: rec }; break }
+      }
+      if (found === undefined) { missing.push(token); continue }
+      const { store, record } = found
+      if (store.scope === targetScope || target.records.has(record.id)) {
+        // 已在目标 scope（或目标已有同 id）：只清源，避免重复。
+        if (store.scope !== targetScope) store.remove(record.id)
+        else moved.push(record.id)
+        continue
+      }
+      target.insert({ ...record, scope: targetScope })
+      const vector = store.vectors.get(record.id)
+      if (vector !== undefined && vector.length === this.cfg.vector.dims) target.setVector(record.id, vector)
+      store.remove(record.id)
+      moved.push(record.id)
+    }
+    if (moved.length > 0) this.store.scheduleFlush()
+    return { moved, missing }
   }
 
   /**

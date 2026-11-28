@@ -129,10 +129,10 @@ test('memory_block：旧 provider 没有 requestBlock 时明确提示升级', as
   )
 })
 
-test('memoryTools 注册 7 个工具，含 memory_block', () => {
+test('memoryTools 注册 9 个工具，含 memory_block', () => {
   const { service } = fakeService()
   assert.deepEqual(Object.keys(memoryTools({ getService: () => service })).sort(), [
-    'memory_block', 'memory_forget', 'memory_get', 'memory_hooks', 'memory_list', 'memory_save', 'memory_scopes', 'memory_search',
+    'memory_block', 'memory_forget', 'memory_get', 'memory_hooks', 'memory_list', 'memory_move', 'memory_save', 'memory_scopes', 'memory_search',
   ])
 })
 

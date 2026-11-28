@@ -38,6 +38,10 @@ export interface GetSourceRecord {
   supersedes?: string | string[]
   /** 0.52.0：反向关系——这条旧记录被哪条新记录修正了（全作用域只读反查）。 */
   supersededBy?: string
+  /** 0.53.0：这条记录声明与之冲突的其它记录 id。 */
+  contradicts?: string[]
+  /** 0.53.0：反向关系——哪些记录把这条标记为冲突。 */
+  contradictedBy?: string[]
   triggers?: string[]
   /** 0.24.0：作用域初始化记录（目录/说明的来源标记）。 */
   initial?: boolean
@@ -323,6 +327,10 @@ export interface MemoryToolService {
    * provider 提供时用权威口径;老 provider 没有时工具层退化为不标注(不影响主流程)。
    */
   correctedByMap?(): Record<string, string>
+  /** 0.53.0：全作用域反查「被哪条记录标记为冲突」。 */
+  contradictsMap?(): Record<string, string[]>
+  /** 0.53.0：单条 / 批量迁移记忆本体到另一个作用域。 */
+  moveRecords?(input: { ids: string[]; to: string }): { moved: string[]; missing: string[] }
   /** 写路径默认 scope(省略 scope 时落到哪)。 */
   resolveWriteScope?(agent: unknown, requested?: string): MemoryScope
   /**
@@ -1123,6 +1131,8 @@ export interface SaveArgs {
    * 0.41.0：可传 id 数组 = 一条新记忆合并/修正多条旧记忆（这些旧 id 全部退役）。
    */
   supersedes?: string | string[]
+  /** 0.53.0：与本条冲突的旧记忆完整 id 数组。 */
+  contradicts?: string[]
   /** 过期时间（毫秒时间戳）；kind='state' 不传时按设置里的默认 TTL。 */
   expiresAt?: number
   /** 相对有效期（毫秒）；与 expiresAt 二选一，显式值优先。 */
@@ -1200,6 +1210,7 @@ export function memorySaveTool(opts: MemoryToolsOptions): ToolSpec<SaveArgs, Sav
         ],
         description: SUPERSEDES_PARAM_DESCRIPTION,
       },
+      contradicts: { type: 'array', items: { type: 'string' }, description: '0.53.0：与本条冲突的旧记忆完整 id 数组（跨作用域按完整 id 校验，任一找不到就拒绝）。查询时用 memory_get 的 contradicts=true 查关联。' },
       expiresAt: { type: 'number', description: '过期时间(毫秒时间戳)。kind=state 不传时按设置里的默认 TTL(7 天)' },
       ttlMs: { type: 'number', description: '相对有效期(毫秒)。与 expiresAt 二选一，expiresAt 优先' },
       triggers: { type: 'array', items: { type: 'string' }, description: '流程触发词(kind=procedure)：工具名/关键词/路径；缺省用 tags' },
@@ -1329,6 +1340,7 @@ export function memorySaveTool(opts: MemoryToolsOptions): ToolSpec<SaveArgs, Sav
           ...(args.tags ? { tags: args.tags } : {}),
           ...(args.importance !== undefined ? { importance: args.importance } : {}),
           ...(args.supersedes ? { supersedes: args.supersedes } : {}),
+          ...(Array.isArray(args.contradicts) ? { contradicts: args.contradicts.map(String) } : {}),
           ...(typeof args.expiresAt === 'number' ? { expiresAt: args.expiresAt } : {}),
           ...(typeof args.ttlMs === 'number' ? { ttlMs: args.ttlMs } : {}),
           ...(Array.isArray(args.triggers) ? { triggers: args.triggers.map(String) } : {}),
@@ -1608,6 +1620,8 @@ export interface SearchHit {
   summary: string
   /** 0.52.0：这条旧记录被哪条新记录修正了（含跨作用域修正）。 */
   supersededBy?: string
+  /** 0.53.0：把这条记录标记为冲突的那些记录 id（查询时带 contradicts=true 才有）。 */
+  contradictedBy?: string[]
   /**
    * true = 这一条已经以同版本出现在本会话上下文中，摘要被省略，
    * 渲染只给 id（0.21.0 上下文去重）。
@@ -1823,6 +1837,73 @@ export function memorySearchTool(opts: MemoryToolsOptions): ToolSpec<SearchArgs,
   }
 }
 
+export interface MoveArgs {
+  /** 要迁移的记录完整 id（可 1~500 个；建议先 memory_list 枚举再批量搬）。 */
+  ids: string[]
+  /** 目标作用域键（ concrete scope，如 'global' / 'project:<路径>' / 自定义裸名）。 */
+  to: string
+  /** 本次调用的用途(给用户看);普通限制下必填,审批弹窗展示。 */
+  description?: string
+}
+
+export interface MoveResult {
+  moved: string[]
+  missing: string[]
+  to: string
+}
+
+/** 0.53.0：单条 / 批量迁移记忆本体到另一个作用域，不用 supersedes、不分裂版本。 */
+export function memoryMoveTool(opts: MemoryToolsOptions): ToolSpec<MoveArgs, MoveResult> {
+  return {
+    name: 'memory_move',
+    description: 'Move existing memories to another scope in place (no supersedes, no new version — ids/content/timestamps/relations are preserved). Provide the full ids and a concrete target scope. Source scope must be readable and the target must be writable; records already in the target are skipped. Use memory_list (limit unbounded) to enumerate before a bulk move.',
+    parameters: {
+      ids: { type: 'array', items: { type: 'string' }, description: '要迁移的记录完整 id 列表（1~500）', required: true },
+      to: { type: 'string', description: '目标作用域键（如 global / project:<路径> / 自定义裸名；必须已存在）', required: true },
+      description: { type: 'string', description: DESCRIPTION_PARAM_DESCRIPTION },
+    },
+    async execute(args: MoveArgs, exec?: unknown): Promise<MoveResult> {
+      const service = svc(opts)
+      const agent = agentOf(exec)
+      requireDescription(service, agent, args.description)
+      if (typeof service.moveRecords !== 'function') {
+        throw new MemoryToolError('MOVE_UNAVAILABLE', '当前 provider 不支持 memory_move（请升级 @restregular/dsh-memory）')
+      }
+      const ids = Array.isArray(args.ids) ? [...new Set(args.ids.map(String).filter((id) => id.trim() !== ''))] : []
+      if (ids.length === 0) throw new MemoryToolError('IDS_EMPTY', 'ids 不能为空')
+      if (ids.length > 500) throw new MemoryToolError('IDS_TOO_MANY', 'ids 一次最多 500 条')
+      const to = typeof args.to === 'string' ? args.to.trim() : ''
+      if (to === '') throw new MemoryToolError('SCOPE_REQUIRED', 'to 不能为空')
+      const resolved = resolveScope(opts, service, exec, to, 'write')
+      if (resolved.all) throw new MemoryToolError('SCOPE_INVALID', "to 必须是具体作用域，不能是 'all'")
+      const target = resolved.scope ?? to
+      const policy = visibilityPolicy(service, agent)
+      const decide = decisionMaker(service, agent)
+      // 目标必须可写：write 不走的审批路径在同作用域上直接拒绝。
+      if (!scopeWritableBy(decide, service, agent, policy, target)) {
+        throw new MemoryToolError('SCOPE_NOT_WRITABLE', `目标作用域 ${target} 在当前会话不可写，本次迁移没有执行。请先授予该作用域写权限。`)
+      }
+      try {
+        // 源记录必须在当前可见域内才允许搬：读不到的 id 不进 move，避免越权搬走别的记忆。
+        const found = service.getByIds?.(ids) ?? []
+        const readableIds = new Set(
+          found.filter((r) => recordAllowed(decide, policy, r.scope, r.kind)).map((r) => r.id),
+        )
+        const allowed = ids.filter((id) => readableIds.has(id))
+        if (allowed.length === 0) {
+          return { moved: [], missing: ids, to: target }
+        }
+        const out = service.moveRecords({ ids: allowed, to: target })
+        // 因可见域被挡住的 id 也计入 missing，让模型知道它们没被搬。
+        const blocked = ids.filter((id) => !allowed.includes(id))
+        return { moved: out.moved, missing: [...out.missing, ...blocked], to: target }
+      } catch (error) {
+        throw toolError(error)
+      }
+    },
+  }
+}
+
 export interface ForgetArgs {
   id?: string
   query?: string
@@ -2014,7 +2095,7 @@ export function memoryListTool(opts: MemoryToolsOptions): ToolSpec<ListArgs, Lis
     parameters: {
       scope: { type: 'string', description: "省略=当前会话；'all'=所有作用域；其他值只列该作用域。" },
       kind: { type: 'string' },
-      limit: { type: 'number', description: '1~200' },
+      limit: { type: 'number', description: '返回条数上限（0.53.0 起不再硬性封顶 200；省略默认 50）。批量迁移可传较大值先枚举全部记录。' },
       description: { type: 'string', description: DESCRIPTION_PARAM_DESCRIPTION },
       fields: {
         type: 'array',
@@ -2064,7 +2145,8 @@ export function memoryListTool(opts: MemoryToolsOptions): ToolSpec<ListArgs, Lis
       let records: ListResult['records']
       let withheld: ListResult['withheld']
       try {
-        const limit = args.limit !== undefined ? Math.min(200, Math.max(1, args.limit)) : 50
+        // 0.53.0：limit 不再硬性封顶 200（批量迁移需要枚举全部）；仍至少 1。
+        const limit = args.limit !== undefined ? Math.max(1, args.limit) : 50
         // 0.43.0：先解析时间窗（非法日期立刻报错，不让调用方拿到静默空列表）。
         const window: TimeWindow = resolveTimeWindow({ since: args.since, until: args.until, timeField: args.timeField })
         const hasWindow = window.since !== undefined || window.until !== undefined
@@ -2076,8 +2158,8 @@ export function memoryListTool(opts: MemoryToolsOptions): ToolSpec<ListArgs, Lis
           ...(window.since !== undefined ? { since: window.since } : {}),
           ...(window.until !== undefined ? { until: window.until } : {}),
           ...(hasWindow ? { timeField: window.timeField } : {}),
-          // 多取一些候选,避免范围外记录挤掉范围内结果。
-          limit: Math.min(200, Math.max(limit, limit * 2)),
+          // 多取一些候选,避免范围外记录挤掉范围内结果（0.53.0：随 limit 一起放开）。
+          limit: Math.max(limit, limit * 2),
         })
         // 工具层再兜一层：老 provider 忽略时间字段时这里仍然按窗口过滤。
         const filtered = hasWindow ? raw.filter((r) => withinTimeWindow(r, window)) : raw
@@ -2472,6 +2554,8 @@ export const GET_FIELDS = [
   'triggers',
   'supersedes',
   'supersededBy',
+  'contradicts',
+  'contradictedBy',
   'initial',
 ] as const
 
@@ -2491,6 +2575,11 @@ export interface GetArgs {
    * 两条方向都跨作用域。链上记录同样过可见域，最多 CHAIN_MAX 条以防环/超长链。
    */
   chain?: boolean
+  /**
+   * 0.53.0：true = 查出"哪些记录把请求的记录标记为冲突"（反向，跨作用域）。
+   * 若同时 chain=true，则把冲突记录也当作种子继续展开修正链。
+   */
+  contradicts?: boolean
   /** 本次调用的用途(给用户看);普通限制下必填,审批弹窗展示。 */
   description?: string
 }
@@ -2559,6 +2648,8 @@ function pickGetFields(
       case 'triggers': if (Array.isArray(record.triggers)) out.triggers = record.triggers; break
       case 'supersedes': if (record.supersedes !== undefined && record.supersedes !== '') out.supersedes = record.supersedes; break
       case 'supersededBy': if (record.supersededBy !== undefined && record.supersededBy !== '') out.supersededBy = record.supersededBy; break
+      case 'contradicts': if (Array.isArray(record.contradicts) && record.contradicts.length > 0) out.contradicts = record.contradicts; break
+      case 'contradictedBy': if (Array.isArray(record.contradictedBy) && record.contradictedBy.length > 0) out.contradictedBy = record.contradictedBy; break
       case 'initial': if (record.initial === true) out.initial = true; break
     }
   }
@@ -2568,7 +2659,7 @@ function pickGetFields(
 export function memoryGetTool(opts: MemoryToolsOptions): ToolSpec<GetArgs, GetResult> {
   return {
     name: 'memory_get',
-    description: 'Fetch memories by id or by the 8-char id prefix shown in search/recall/digest output. Default fields: content + scope + kind + tags; pass fields to fetch only what you need (e.g. ["summary"], ["tags"], ["updatedAt"], ["supersededBy"] to see which newer record replaced an old one, including cross-scope). Set chain=true to pull the whole correction chain (supersedes + supersededBy, both directions, cross-scope, capped at 50).',
+    description: 'Fetch memories by id or by the 8-char id prefix shown in search/recall/digest output. Default fields: content + scope + kind + tags; pass fields to fetch only what you need (e.g. ["summary"], ["tags"], ["updatedAt"], ["supersededBy"], ["contradicts"], ["contradictedBy"]). Set chain=true to pull the whole correction chain (supersedes + supersededBy, both directions, cross-scope, capped at 50); set contradicts=true to find records that flagged the requested ones as conflicting.',
     parameters: {
       ids: { type: 'array', items: { type: 'string' }, description: '记忆 id 或摘要开头的 8 位前缀,1~50 个', required: true },
       fields: {
@@ -2578,6 +2669,7 @@ export function memoryGetTool(opts: MemoryToolsOptions): ToolSpec<GetArgs, GetRe
       },
       summaryChars: { type: 'number', description: `summary 字段的字数上限（默认 ${DEFAULT_SUMMARY_CHARS}，20~2000）` },
       chain: { type: 'boolean', description: '默认 false；true = 沿修正链把上下游记录一并取出（supersedes 向前 + supersededBy 向后，跨作用域；最多 50 条，同样受可见域限制）' },
+      contradicts: { type: 'boolean', description: '默认 false；true = 查出哪些记录把请求的记录标记为冲突（反向，跨作用域）' },
       description: { type: 'string', description: DESCRIPTION_PARAM_DESCRIPTION },
     },
     async execute(args: GetArgs, exec?: unknown): Promise<GetResult> {
@@ -2595,6 +2687,24 @@ export function memoryGetTool(opts: MemoryToolsOptions): ToolSpec<GetArgs, GetRe
       const chars = resolveSummaryChars(args.summaryChars)
       try {
         let all = service.getByIds(ids)
+        // 0.53.0：contradicts=true 时把"标记这些记录为冲突"的记录也拉进来（跨作用域）。
+        const conMap: Map<string, string[]> = new Map()
+        if (args.contradicts === true) {
+          try {
+            const raw = service.contradictsMap?.() ?? {}
+            for (const [key, value] of Object.entries(raw)) {
+              if (Array.isArray(value)) conMap.set(key, value.filter((v) => typeof v === 'string' && v !== ''))
+            }
+          } catch { /* 反查增强失败降级为空 */ }
+          const extraIds = new Set<string>()
+          for (const rec of all) for (const id of conMap.get(rec.id) ?? []) extraIds.add(id)
+          if (extraIds.size > 0) {
+            let fetched: GetSourceRecord[] = []
+            try { fetched = service.getByIds?.([...extraIds]) ?? [] } catch { /* 忽略 */ }
+            const have = new Set(all.map((r) => r.id))
+            for (const f of fetched) if (!have.has(f.id)) all.push(f)
+          }
+        }
         // 0.52.0：chain=true 时沿修正链双向展开（含跨作用域），再一起过可见域。
         if (args.chain === true) {
           const byMap = correctedByMap(service)
@@ -2645,6 +2755,10 @@ export function memoryGetTool(opts: MemoryToolsOptions): ToolSpec<GetArgs, GetRe
           const enriched: GetSourceRecord = { ...r }
           const newer = byMap.get(r.id)
           if (newer !== undefined) enriched.supersededBy = newer
+          if (args.contradicts === true) {
+            const flagged = conMap.get(r.id)
+            if (flagged !== undefined && flagged.length > 0) enriched.contradictedBy = flagged
+          }
           return pickGetFields(enriched, fields, chars)
         })
         // 0.40.0：只改写 summary 字段。content 是"取全文"的入口，改它等于让
@@ -3252,6 +3366,7 @@ export function memoryTools(opts: MemoryToolsOptions) {
     memory_search: memorySearchTool(opts),
     memory_forget: memoryForgetTool(opts),
     memory_list: memoryListTool(opts),
+    memory_move: memoryMoveTool(opts),
     memory_scopes: memoryScopesTool(opts),
     memory_get: memoryGetTool(opts),
     memory_block: memoryBlockTool(opts),

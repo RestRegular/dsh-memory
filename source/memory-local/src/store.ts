@@ -42,6 +42,22 @@ export function normalizeSupersedes(input: unknown): SupersedesValue | undefined
   return undefined
 }
 
+/**
+ * 0.53.0：规整 contradicts（冲突关系）——完整 id 数组，去重保序、空数组 = undefined。
+ * 只存目标 id；关系名固定为 contradicts，不引入任意类型框架。
+ */
+export function normalizeContradicts(input: unknown): string[] | undefined {
+  if (!Array.isArray(input)) return undefined
+  const seen = new Set<string>()
+  const ids: string[] = []
+  for (const entry of input) {
+    if (typeof entry !== 'string' || entry === '' || seen.has(entry)) continue
+    seen.add(entry)
+    ids.push(entry)
+  }
+  return ids.length > 0 ? ids : undefined
+}
+
 export interface ScopeStoreEvents {
   onWarn?(message: string): void
 }
@@ -809,6 +825,8 @@ export class MemoryStore {
     const s = this.scope(input.scope)
     const hash = contentHash(input.scope, input.content)
     const normalized = normalizeSupersedes(input.supersedes)
+    // 0.53.0：冲突关系（只存目标 id 数组）。
+    const contradicts = normalizeContradicts((input as MemorySaveInput & { contradicts?: unknown }).contradicts)
     for (const rec of s.records.values()) {
       if (contentHash(rec.scope, rec.content) === hash) {
         rec.updatedAt = Date.now()
@@ -816,6 +834,8 @@ export class MemoryStore {
         rec.importance = Math.max(rec.importance, input.importance ?? defaults.importance)
         // 0.41.0：去重命中的刷新分支也要把 supersedes 原样更新（含数组）。
         if (normalized !== undefined) (rec as MemoryRecord & WithSupersedes).supersedes = normalized
+        // 0.53.0：去重刷新同样更新 contradicts。
+        if (contradicts !== undefined) (rec as MemoryRecord & { contradicts?: string[] }).contradicts = contradicts
         // 同一内容重写 = 刷新状态:TLL 重新计时;显式去掉过期时间时一并清掉。
         if (input.expiredAt !== undefined) rec.expiredAt = input.expiredAt
         else delete rec.expiredAt
@@ -845,6 +865,8 @@ export class MemoryStore {
       importance: input.importance ?? defaults.importance,
       // 0.41.0：string 保持 string、数组保持数组；空数组已由 normalizeSupersedes 视为未传。
       ...(normalized !== undefined ? { supersedes: normalized } : {}),
+      // 0.53.0：冲突关系。
+      ...(contradicts !== undefined ? { contradicts } : {}),
       ...(input.expiredAt ? { expiredAt: input.expiredAt } : {}),
       ...(Array.isArray((input as MemorySaveInput & { triggers?: unknown }).triggers)
         ? { triggers: ((input as MemorySaveInput & { triggers?: unknown }).triggers as unknown[]).map(String) }

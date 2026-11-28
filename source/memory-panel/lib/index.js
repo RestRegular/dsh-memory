@@ -264,7 +264,7 @@ function discoverScopes(memory, store) {
   } catch { /* discovery is best-effort */ }
 }
 
-function wireRecord(rec, scopeStore, supersededBy = null) {
+function wireRecord(rec, scopeStore, supersededBy = null, contradictedBy = null) {
   return {
     id: rec.id,
     scope: rec.scope,
@@ -277,6 +277,9 @@ function wireRecord(rec, scopeStore, supersededBy = null) {
     accessCount: rec.accessCount ?? 0,
     supersededBy,
     supersedes: rec.supersedes ?? null,
+    // 0.53.0：冲突关系（正向 id 列表 + 反向"被谁标记"）。
+    contradicts: Array.isArray(rec.contradicts) ? rec.contradicts : [],
+    contradictedBy,
     triggers: rec.triggers ?? [],
     expiredAt: rec.expiredAt ?? null,
     expired: rec.expiredAt !== undefined && rec.expiredAt < Date.now(),
@@ -307,10 +310,30 @@ function buildCorrectedByMap(store) {
   return correctedBy
 }
 
-function collectScope(scopeStore, correctedBy = new Map()) {
+/** 0.53.0：全局反查「目标 id → 把它标记为冲突的记录 id[]」。 */
+function buildContradictedByMap(store) {
+  const out = new Map()
+  try {
+    for (const scopeStore of store.allScopes()) {
+      for (const rec of scopeStore.records.values()) {
+        if (!Array.isArray(rec.contradicts)) continue
+        for (const id of rec.contradicts) {
+          if (typeof id !== 'string' || id === '') continue
+          if (!out.has(id)) out.set(id, [])
+          if (!out.get(id).includes(rec.id)) out.get(id).push(rec.id)
+        }
+      }
+    }
+  } catch { /* 展示增强，失败不影响记录枚举 */ }
+  return out
+}
+
+function collectScope(scopeStore, correctedBy = new Map(), contradictedBy = new Map()) {
   // supersedes 是"新记录 → 旧记录"的指向;全局反查一次,给旧记录标上"已被修正"。
   const out = []
-  for (const rec of scopeStore.records.values()) out.push(wireRecord(rec, scopeStore, correctedBy.get(rec.id) ?? null))
+  for (const rec of scopeStore.records.values()) {
+    out.push(wireRecord(rec, scopeStore, correctedBy.get(rec.id) ?? null, contradictedBy.get(rec.id) ?? null))
+  }
   return out.sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
@@ -1241,8 +1264,9 @@ async function handle(ctx, routePath, req, res) {
       const rows = []
       let records = []
       let blockedCount = 0
-      // 全局反查一次(跨作用域修正):旧记录拿得到"被谁修正"。
+      // 全局反查一次(跨作用域修正 / 冲突):旧记录拿得到"被谁修正 / 被谁标冲突"。
       const correctedBy = buildCorrectedByMap(store)
+      const contradictedBy = buildContradictedByMap(store)
       for (const scope of liveScopes) {
         const scopeStore = store.peek(scope) // 只读：不创建作用域文件
         const scopeHit = blockedScopes.get(scope)
@@ -1253,7 +1277,7 @@ async function handle(ctx, routePath, req, res) {
           ...(scopeHit !== undefined ? { blocked: true, blockedLevel: scopeHit.level } : {}),
         })
         if (scopeStore === undefined) continue
-        for (const rec of collectScope(scopeStore, correctedBy)) {
+        for (const rec of collectScope(scopeStore, correctedBy, contradictedBy)) {
           const hit = blockOf(rec)
           if (hit !== undefined) {
             blockedCount += 1
@@ -1621,11 +1645,12 @@ async function handle(ctx, routePath, req, res) {
         }
       }
       let records = []
-      // 全局反查一次(跨作用域修正):/records 列表的旧记录也要拿到 supersededBy。
+      // 全局反查一次(跨作用域修正 / 冲突):列表记录带反向关系。
       const correctedBy = buildCorrectedByMap(store)
+      const contradictedBy = buildContradictedByMap(store)
       for (const s of stores) {
         if (hiddenScopes.has(s.scope)) continue
-        records.push(...collectScope(s, correctedBy))
+        records.push(...collectScope(s, correctedBy, contradictedBy))
       }
       if (query) {
         // 0.52.0：ID 搜索——q 长得像完整 UUID 或 8 位短 id 时按 id 前缀匹配，
@@ -1666,14 +1691,16 @@ async function handle(ctx, routePath, req, res) {
         return
       }
       const totalRecords = scopes.reduce((n, s) => n + s.records.size, 0)
-      // 全局反查一次(跨作用域修正):搜索结果里的旧记录也要标出被谁修正。
+      // 全局反查一次(跨作用域修正 / 冲突)。
       const correctedBy = buildCorrectedByMap(store)
+      const contradictedBy = buildContradictedByMap(store)
       const wireHit = (hit) => {
         const scopeStore = store.peek(hit.record.scope)
         const record = wireRecord(
           hit.record,
           scopeStore ?? { embedPending: new Map(), vectors: new Map() },
           correctedBy.get(hit.record.id) ?? null,
+          contradictedBy.get(hit.record.id) ?? null,
         )
         return typeof hit.score === 'number' ? { ...record, score: hit.score } : record
       }
@@ -1698,7 +1725,7 @@ async function handle(ctx, routePath, req, res) {
         const lowercase = text.toLowerCase()
         const hits = []
         for (const s of scopes) {
-          for (const r of collectScope(s, correctedBy)) {
+          for (const r of collectScope(s, correctedBy, contradictedBy)) {
             if (r.content.toLowerCase().includes(lowercase)
               || r.kind.toLowerCase().includes(lowercase)
               || r.tags.some((t) => t.toLowerCase().includes(lowercase))) hits.push({ record: r })

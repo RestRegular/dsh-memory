@@ -183,6 +183,14 @@ export function apply(ctx     , config                   = {}) {
 
   register(tools.memory_forget, (value) => (value.removed === 0 ? '没有匹配的记忆。' : `已删除 ${value.removed} 条记忆。`))
 
+  register(tools.memory_move, (value) => {
+    const head = value.moved.length === 0
+      ? '没有记忆被迁移。'
+      : `已迁移 ${value.moved.length} 条记忆到 ${value.to}（保留原 id 与正文，未产生新版本）。`
+    const missing = value.missing.length > 0 ? `\n未能迁移（不存在或不在可见域）：${value.missing.join('、')}` : ''
+    return `${head}${missing}`
+  })
+
   register(tools.memory_list, (value, _args, exec) => {
     const agent = (exec                                   )?.agent
     const body = renderListResult(value, (scope) => renderScope(scope, agent))

@@ -323,10 +323,10 @@ test('memory_hooks.audit:没有记录时说明"内存环、只记真实运行"',
   assert.match(result.note ?? '', /内存环|试跑/)
 })
 
-test('memoryTools:七个工具都在，含 memory_hooks', () => {
+test('memoryTools:九个工具都在，含 memory_hooks', () => {
   const names = Object.keys(memoryTools({ getService: () => undefined })).sort()
   assert.deepEqual(names, [
     'memory_block', 'memory_forget', 'memory_get', 'memory_hooks',
-    'memory_list', 'memory_save', 'memory_scopes', 'memory_search',
+    'memory_list', 'memory_move', 'memory_save', 'memory_scopes', 'memory_search',
   ])
 })

@@ -277,3 +277,46 @@ test('tools: unavailable service fails with clear code', async () => {
   const tools = memoryTools({ getService: () => undefined, defaultScope: 'project', projectScope: PROJECT })
   await assert.rejects(() => tools.memory_search.execute({ query: 'x' }), /not loaded/)
 })
+
+// 0.53.0：contradicts 关系校验与反查。
+test('save: contradicts 目标跨作用域校验，任一找不到就拒绝且不部分写入', async () => {
+  const g = await svc.save({ scope: 'global', kind: 'fact', content: '事实 A' })
+  await assert.rejects(
+    () => svc.save({ scope: PROJECT, kind: 'fact', content: '冲突 B', contradicts: [g.id, 'deadbeef-not-exist'] }),
+    (e: Error & { code?: string }) => e.code === 'CONTRADICTS_UNKNOWN',
+  )
+  const saved = await svc.save({ scope: PROJECT, kind: 'fact', content: '冲突 C', contradicts: [g.id] })
+  assert.deepEqual((saved as typeof saved & { contradicts?: string[] }).contradicts, [g.id])
+})
+
+test('contradictsMap: 全作用域反查被标记为冲突的记录', async () => {
+  const g = await svc.save({ scope: 'global', kind: 'fact', content: '现行事实' })
+  const contra = await svc.save({ scope: PROJECT, kind: 'fact', content: '互斥事实', contradicts: [g.id] })
+  const map = svc.contradictsMap()
+  assert.deepEqual(map[g.id], [contra.id])
+})
+
+// 0.53.0：单条 / 批量迁移记忆本体（不用 supersedes，不分裂版本）。
+test('moveRecords: 跨作用域迁移保留 id/正文/时间戳，不生成新版本', async () => {
+  const r = await svc.save({ scope: PROJECT, kind: 'fact', content: '要搬的事实' })
+  const before = await svc.getByIds([r.id])
+  assert.equal(before[0]!.scope, PROJECT)
+  const out = svc.moveRecords({ ids: [r.id], to: 'global' })
+  assert.deepEqual(out, { moved: [r.id], missing: [] })
+  const after = await svc.getByIds([r.id])
+  assert.equal(after.length, 1)
+  assert.equal(after[0]!.id, r.id, '保留原 id')
+  assert.equal(after[0]!.content, r.content, '保留正文')
+  assert.equal(after[0]!.scope, 'global', '搬到目标作用域')
+  assert.equal(after[0]!.createdAt, before[0]!.createdAt, '保留时间戳')
+  const proj = await svc.list({ scope: PROJECT })
+  assert.equal(proj.some((x) => x.id === r.id), false, '源 scope 不再有这条')
+})
+
+test('moveRecords: 批量迁移、目标不存在报错、已存在的 id 跳过', async () => {
+  const a = await svc.save({ scope: PROJECT, kind: 'note', content: 'a' })
+  const b = await svc.save({ scope: PROJECT, kind: 'note', content: 'b' })
+  const out = svc.moveRecords({ ids: [a.id, b.id, 'missing-id'], to: 'global' })
+  assert.deepEqual(out.moved.slice().sort(), [a.id, b.id].sort())
+  assert.deepEqual(out.missing, ['missing-id'])
+})

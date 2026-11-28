@@ -4,6 +4,7 @@ import {
   GET_FIELDS,
   memoryGetTool,
   memoryListTool,
+  memoryMoveTool,
   memorySaveTool,
   memorySearchTool,
   resolveGetFields,
@@ -213,6 +214,52 @@ test('0.52.0 memory_get 默认 chain=false，只取请求的那一条', async ()
   const tool = memoryGetTool({ getService: () => chainService })
   const result = await tool.execute({ ids: [CHAIN_B], fields: ['content'] })
   assert.deepEqual(result.records.map((r) => r.id), [CHAIN_B])
+})
+
+// 0.53.0：contradicts 反向查询与 memory_move 迁移。
+const CON_A = 'cccccccc-0000-0000-0000-000000000001'
+const CON_B = 'cccccccc-0000-0000-0000-000000000002'
+const conRecords = [
+  { id: CON_A, scope: 'global', kind: 'fact', content: 'A 说端口是 3000', tags: [], importance: 0.5, createdAt: 1, updatedAt: 2, contradicts: [CON_B] },
+  { id: CON_B, scope: 'global', kind: 'fact', content: 'B 说端口是 4000', tags: [], importance: 0.5, createdAt: 1, updatedAt: 2 },
+]
+const conService = {
+  ...service,
+  getByIds: (ids: string[]) => conRecords.filter((r) => ids.some((id) => r.id === id || r.id.startsWith(id))),
+  contradictsMap: () => ({ [CON_B]: [CON_A] }),
+}
+
+test('0.53.0 memory_get contradicts=true 查出反向冲突记录', async () => {
+  const tool = memoryGetTool({ getService: () => conService })
+  const result = await tool.execute({ ids: [CON_B], contradicts: true, fields: ['content', 'contradictedBy'] })
+  assert.deepEqual(new Set(result.records.map((r) => r.id)), new Set([CON_A, CON_B]))
+  assert.deepEqual(result.records.find((r) => r.id === CON_B)!.contradictedBy, [CON_A])
+})
+
+test('0.53.0 memory_get 默认不带 contradictedBy', async () => {
+  const tool = memoryGetTool({ getService: () => conService })
+  const result = await tool.execute({ ids: [CON_B], fields: ['content'] })
+  assert.deepEqual(result.records.map((r) => r.id), [CON_B])
+  assert.deepEqual(result.records[0], { id: CON_B, content: 'B 说端口是 4000' })
+})
+
+test('0.53.0 memory_move 单条/批量迁移，保留 id 与正文，不产生新版本', async () => {
+  let called: { ids: string[]; to: string } | undefined
+  const moveService = {
+    ...service,
+    getByIds: (ids: string[]) => conRecords.filter((r) => ids.some((id) => r.id === id || r.id.startsWith(id))),
+    moveRecords: (input: { ids: string[]; to: string }) => { called = input; return { moved: input.ids, missing: [] } },
+  }
+  const tool = memoryMoveTool({ getService: () => moveService })
+  const result = await tool.execute({ ids: [CON_A, CON_B], to: 'global' })
+  assert.deepEqual(result.moved, [CON_A, CON_B])
+  assert.deepEqual(called, { ids: [CON_A, CON_B], to: 'global' })
+  assert.equal(result.to, 'global')
+})
+
+test('0.53.0 memory_move 老 provider 不支持时明确报错', async () => {
+  const tool = memoryMoveTool({ getService: () => service })
+  await assert.rejects(() => tool.execute({ ids: [CON_A], to: 'global' }), /不支持 memory_move/)
 })
 
 test('renderGetResult：默认正文 + 基本元数据；只取字段时不输出正文行', () => {

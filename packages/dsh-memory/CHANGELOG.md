@@ -2,6 +2,13 @@
 
 本项目的版本记录。安装 id 与 npm 版本一一对应。
 
+## 0.53.0 — contradicts 冲突关系 + 迁移工具 + list 解限
+
+- **新功能：contradicts 冲突关系**。`memory_save` 新增 `contradicts: string[]`（冲突记忆的完整 id，跨作用域校验，任一找不到即拒绝不部分写入）；`memory_get` 新增 `contradicts=true` 反向查出"哪些记录把请求的记录标为冲突"，`fields` 可选 `contradicts` / `contradictedBy`；面板记录卡显示「冲突 / 有冲突」徽标。只做这一种关系，不做通用关系框架。
+- **新功能：`memory_move`**。单条 / 批量迁移记忆本体到另一作用域（直接搬家，保留原 id / 正文 / 时间戳 / 关系，不产生 supersedes 新版本，向量维度匹配时一起搬）；源记录必须可读、目标必须可写，受限 id 计入 missing；一次最多 500 条。
+- **`memory_list` 解除 limit 硬上限**：不再封顶 200，可传较大值一次枚举全部记录，便于 Agent 批量迁移。
+- 回归守卫：`service.test.ts` 新增 contradicts 校验/反查与 moveRecords 用例，`tools.test.ts` 新增 contradicts 查询与 memory_move 用例，工具数量断言更新为 9。全套 759 例全通过（1 skipped）。
+
 ## 0.52.0 — 修正链可见 + 面板 ID 搜索 + 修正链查询
 
 - **问题**：跨作用域修正的旧记录（如 global 的旧记忆被自定义作用域的新记忆修正）在面板与工具结果里都看不到「被谁修正」，仍被当成现行记录显示；面板搜索框粘 ID 搜不到；工具无法一次取出一条记忆的整条修正链。

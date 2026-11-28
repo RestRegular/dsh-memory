@@ -242,6 +242,16 @@ export class CordisMemoryService extends Service {
     return this.impl.correctedByMap()
   }
 
+  /** 0.53.0：反查「被哪条记录标记为冲突」（工具层 / 面板用）。 */
+  contradictsMap()                           {
+    return this.impl.contradictsMap()
+  }
+
+  /** 0.53.0：单条 / 批量迁移记忆本体到另一个作用域。 */
+  moveRecords(input                               )                                         {
+    return this.impl.moveRecords(input)
+  }
+
   /** 面板新建记忆 / 规则。 */
   createRecord(input                                                   )                        {
     return this.impl.createRecord(input)

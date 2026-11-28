@@ -290,6 +290,12 @@ export function renderGetResult(value: GetResult, label: ScopeLabel): string {
     if (fields.has('supersededBy') && typeof record.supersededBy === 'string' && record.supersededBy !== '') {
       meta.push(`已被修正 ${shortId(record.supersededBy)}`)
     }
+    if (fields.has('contradicts') && Array.isArray(record.contradicts) && record.contradicts.length > 0) {
+      meta.push(`冲突于 ${record.contradicts.map((id) => shortId(String(id))).join('、')}`)
+    }
+    if (fields.has('contradictedBy') && Array.isArray(record.contradictedBy) && record.contradictedBy.length > 0) {
+      meta.push(`被标冲突 ${record.contradictedBy.map((id) => shortId(String(id))).join('、')}`)
+    }
     if (fields.has('initial') && record.initial === true) meta.push('初始记录')
     const head = `[${record.id}]${meta.length > 0 ? ` (${meta.join(' · ')})` : ''}`
     const content = typeof record.content === 'string' ? record.content : undefined

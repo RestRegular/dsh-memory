@@ -3339,6 +3339,18 @@ window.__ModuleLoader__.load({
                 title: '已被新版本修正（旧记录仍可检索，只是排序降权）',
               }, '已被修正')
             : null,
+          Array.isArray(rec.contradicts) && rec.contradicts.length > 0
+            ? h('span', {
+                className: 'badge',
+                title: `本条与 ${rec.contradicts.map((id) => String(id).slice(0, 8)).join('、')} 冲突`,
+              }, '冲突')
+            : null,
+          Array.isArray(rec.contradictedBy) && rec.contradictedBy.length > 0
+            ? h('span', {
+                className: 'badge',
+                title: `被 ${rec.contradictedBy.map((id) => String(id).slice(0, 8)).join('、')} 标记为冲突`,
+              }, '有冲突')
+            : null,
           isExpired(rec)
             ? h('span', {
                 className: 'badge expired',
