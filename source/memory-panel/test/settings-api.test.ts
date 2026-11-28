@@ -182,6 +182,44 @@ test('面板 /records:旧记录带上 supersededBy,新记录带 supersedes', asy
   }
 })
 
+test('面板 /records:跨作用域修正也让旧记录带 supersededBy（0.52.0）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-panel-cross-'))
+  const svc = new LocalMemoryService({ storeDir: dir, scopes: { global: true, project: true } })
+  try {
+    // 旧记录在 global，修正版在自定义作用域：反查必须扫全部 scope。
+    const old = await svc.save({ scope: 'global', kind: 'fact', content: '旧口径' })
+    const fixed = await svc.save({ scope: 'dsh-plugin-dev', kind: 'fact', content: '新口径', supersedes: old.id })
+    const res = fakeRes()
+    await handleRequest(ctxWith(svc), ROUTE, get(`${ROUTE}/records?scope=global`), res)
+    const records = res.out.body.value.records
+    assert.equal(records.find((r) => r.id === old.id).supersededBy, fixed.id, '跨作用域修正的旧记录也标出被谁修正')
+    svc.flushSync()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('面板 /records:q 传 ID 时按 id 过滤（0.52.0）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-panel-idsearch-'))
+  const svc = new LocalMemoryService({ storeDir: dir, scopes: { global: true, project: true } })
+  try {
+    const target = await svc.save({ scope: 'global', kind: 'fact', content: '目标记录' })
+    await svc.save({ scope: 'global', kind: 'fact', content: '另一条记录' })
+    const res = fakeRes()
+    await handleRequest(ctxWith(svc), ROUTE, get(`${ROUTE}/records?q=${target.id}`), res)
+    const records = res.out.body.value.records
+    assert.equal(records.length, 1, '粘完整 ID 只命中目标记录')
+    assert.equal(records[0].id, target.id)
+    // 8 位短 id 前缀也可命中
+    const short = fakeRes()
+    await handleRequest(ctxWith(svc), ROUTE, get(`${ROUTE}/records?q=${target.id.slice(0, 8)}`), short)
+    assert.equal(short.out.body.value.records[0]?.id, target.id, '8 位短 id 命中')
+    svc.flushSync()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('面板 /update:编辑内容后作废旧向量并立即请求重建', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-panel-update-'))
   const svc = new LocalMemoryService({ storeDir: dir, scopes: { global: true, project: true } })

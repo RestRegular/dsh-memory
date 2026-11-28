@@ -36,6 +36,8 @@ import { resolveTimeWindow, withinTimeWindow,                 } from '../provide
                     
                                           
                                 
+                                               
+                       
                      
                                      
                    
@@ -316,6 +318,11 @@ import { resolveTimeWindow, withinTimeWindow,                 } from '../provide
                                                                                                                                                                                                                         
                                          
                                              
+     
+                                          
+                                                       
+     
+                                           
                                     
                                                                      
      
@@ -517,6 +524,56 @@ function svc(opts                    )                    {
   const s = opts.getService()
   if (!s) throw new MemoryToolError('SERVICE_UNAVAILABLE', 'memory service is not loaded; check that dsh-memory-local is enabled')
   return s
+}
+
+/**
+ * 0.52.0：全作用域反查「旧记录 → 修正它的新记录」。provider 没有该能力时返回空表，
+ * 工具照常工作，只是不带反向关系（老 provider 的降级路径）。
+ */
+function correctedByMap(service                   )                      {
+  const out = new Map                ()
+  try {
+    const raw = service.correctedByMap?.()
+    if (raw !== undefined && raw !== null && typeof raw === 'object') {
+      for (const [key, value] of Object.entries(raw)) {
+        if (typeof value === 'string' && value !== '') out.set(key, value)
+      }
+    }
+  } catch { /* 反查是展示增强，失败不影响主流程 */ }
+  return out
+}
+
+/** 修正链最大条数：防止环 / 超长链把一次 memory_get 撑爆。 */
+const CHAIN_MAX = 50
+
+/**
+ * 0.52.0：从种子记录出发，沿修正链双向展开（supersedes 向前找旧版、
+ * supersededBy 向后找新版），两个方向都跨作用域。用 getByIds 按**完整 id**
+ * 取链上的记录，已访问 id 去重，最多 CHAIN_MAX 条。
+ */
+function expandCorrectionChain(
+  service                   ,
+  seeds                   ,
+  byMap                     ,
+)                    {
+  const out = new Map                         ()
+  const queue = [...seeds]
+  while (queue.length > 0 && out.size < CHAIN_MAX) {
+    const rec = queue.shift() 
+    if (out.has(rec.id)) continue
+    out.set(rec.id, rec)
+    const older = rec.supersedes
+    const olderIds = typeof older === 'string' ? [older] : Array.isArray(older) ? older : []
+    const newer = byMap.get(rec.id)
+    const nextIds = [...olderIds, ...(newer !== undefined ? [newer] : [])]
+    for (const id of nextIds) {
+      if (out.has(id)) continue
+      let fetched                    = []
+      try { fetched = service.getByIds?.([id]) ?? [] } catch { /* 单条取不到就跳过 */ }
+      for (const f of fetched) if (!out.has(f.id)) queue.push(f)
+    }
+  }
+  return [...out.values()]
 }
 
 function toolError(error         )                  {
@@ -1549,6 +1606,8 @@ function applySummaryDedupe(opts                    , exec         , records    
                    
                                            
                  
+                                        
+                       
      
                                       
                            
@@ -1608,7 +1667,7 @@ function scopeDescriptions(service                   , agent         )          
 export function memorySearchTool(opts                    )                                     {
   return {
     name: 'memory_search',
-    description: 'Search saved memories by keyword or meaning (lexical + local vector recall). Returns id/scope/kind/tags and a short summary; use memory_get for full content. Out-of-scope hits return only the list of scopes (name, hit count, purpose — no record summaries) in the outOfScope field instead of auto-raising approval; pass requestApproval=true only when those scopes are genuinely relevant.',
+    description: 'Search saved memories by keyword or meaning (lexical + local vector recall). Returns id/scope/kind/tags and a short summary; hits that were superseded carry supersededBy (the id of the replacement, including cross-scope). Use memory_get for full content. Out-of-scope hits return only the list of scopes (name, hit count, purpose — no record summaries) in the outOfScope field instead of auto-raising approval; pass requestApproval=true only when those scopes are genuinely relevant.',
     parameters: {
       query: { type: 'string', required: true },
       scope: { type: 'string', description: SCOPE_DESCRIPTION },
@@ -1694,6 +1753,8 @@ export function memorySearchTool(opts                    )                      
         const insideIds = new Set(inside.map((hit) => hit.record.id))
         const approvedOutsideIds = new Set(approvedOutside.map((hit) => hit.record.id))
         const selected = hits.filter((hit) => insideIds.has(hit.record.id) || approvedOutsideIds.has(hit.record.id))
+        // 0.52.0：全作用域反查反向关系，让检索结果也能标出"被谁修正"（含跨作用域）。
+        const byMap = correctedByMap(service)
         const result               = {
           records: selected.map((h) => ({
             id: h.record.id,
@@ -1703,6 +1764,7 @@ export function memorySearchTool(opts                    )                      
             tags: Array.isArray(h.record.tags) ? h.record.tags : [],
             updatedAt: h.record.updatedAt,
             summary: summarize(h.record.content, chars),
+            ...(byMap.has(h.record.id) ? { supersededBy: byMap.get(h.record.id)  } : {}),
           })),
         }
         // 0.23:被挡住时告诉模型真实原因(绝对限制 / 不可读 / 审批拒绝…),不再假装不存在。
@@ -2409,6 +2471,7 @@ export const GET_FIELDS = [
   'expiresAt',
   'triggers',
   'supersedes',
+  'supersededBy',
   'initial',
 ]         
 
@@ -2423,6 +2486,11 @@ export const DEFAULT_GET_FIELDS             = ['content', 'scope', 'kind', 'tags
                               
                                 
                        
+     
+                                                                    
+                                                
+     
+                 
                                       
                       
  
@@ -2490,6 +2558,7 @@ function pickGetFields(
       case 'expiresAt': if (record.expiredAt !== undefined) out.expiresAt = record.expiredAt; break
       case 'triggers': if (Array.isArray(record.triggers)) out.triggers = record.triggers; break
       case 'supersedes': if (record.supersedes !== undefined && record.supersedes !== '') out.supersedes = record.supersedes; break
+      case 'supersededBy': if (record.supersededBy !== undefined && record.supersededBy !== '') out.supersededBy = record.supersededBy; break
       case 'initial': if (record.initial === true) out.initial = true; break
     }
   }
@@ -2499,7 +2568,7 @@ function pickGetFields(
 export function memoryGetTool(opts                    )                               {
   return {
     name: 'memory_get',
-    description: 'Fetch memories by id or by the 8-char id prefix shown in search/recall/digest output. Default fields: content + scope + kind + tags; pass fields to fetch only what you need (e.g. ["summary"], ["tags"], ["updatedAt"]).',
+    description: 'Fetch memories by id or by the 8-char id prefix shown in search/recall/digest output. Default fields: content + scope + kind + tags; pass fields to fetch only what you need (e.g. ["summary"], ["tags"], ["updatedAt"], ["supersededBy"] to see which newer record replaced an old one, including cross-scope). Set chain=true to pull the whole correction chain (supersedes + supersededBy, both directions, cross-scope, capped at 50).',
     parameters: {
       ids: { type: 'array', items: { type: 'string' }, description: '记忆 id 或摘要开头的 8 位前缀,1~50 个', required: true },
       fields: {
@@ -2508,6 +2577,7 @@ export function memoryGetTool(opts                    )                         
         description: `只取这些字段，省略=${DEFAULT_GET_FIELDS.join('+')}；可选：${GET_FIELDS.join(' / ')}（id 始终返回）`,
       },
       summaryChars: { type: 'number', description: `summary 字段的字数上限（默认 ${DEFAULT_SUMMARY_CHARS}，20~2000）` },
+      chain: { type: 'boolean', description: '默认 false；true = 沿修正链把上下游记录一并取出（supersedes 向前 + supersededBy 向后，跨作用域；最多 50 条，同样受可见域限制）' },
       description: { type: 'string', description: DESCRIPTION_PARAM_DESCRIPTION },
     },
     async execute(args         , exec          )                     {
@@ -2524,7 +2594,12 @@ export function memoryGetTool(opts                    )                         
       const fields = resolveGetFields(args.fields)
       const chars = resolveSummaryChars(args.summaryChars)
       try {
-        const all = service.getByIds(ids)
+        let all = service.getByIds(ids)
+        // 0.52.0：chain=true 时沿修正链双向展开（含跨作用域），再一起过可见域。
+        if (args.chain === true) {
+          const byMap = correctedByMap(service)
+          all = expandCorrectionChain(service, all, byMap)
+        }
         // 可见域是白名单:即使知道 id,也不能直接读别的范围/别的类型的正文。
         const policy = visibilityPolicy(service, agent)
         const decide = decisionMaker(service, agent)
@@ -2564,7 +2639,14 @@ export function memoryGetTool(opts                    )                         
         const reason = denied > 0
           ? withheldReasonFor(decide, policy, deniedRecords.map((record) => ({ scope: record.scope, kind: record.kind })), verdict)
           : undefined
-        const records = found.map((r) => pickGetFields(r, fields, chars))
+        // 0.52.0：全作用域反查反向关系，让"被谁修正"在 memory_get 可见（跨作用域也算）。
+        const byMap = correctedByMap(service)
+        const records = found.map((r) => {
+          const enriched                  = { ...r }
+          const newer = byMap.get(r.id)
+          if (newer !== undefined) enriched.supersededBy = newer
+          return pickGetFields(enriched, fields, chars)
+        })
         // 0.40.0：只改写 summary 字段。content 是"取全文"的入口，改它等于让
         // memory_get 再也取不到原文 —— 那不是摘要规则该管的事。
         if (fields.includes('summary')) {

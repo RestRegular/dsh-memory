@@ -237,6 +237,11 @@ export class CordisMemoryService extends Service {
     return this.impl.getByIds(ids)
   }
 
+  /** 0.52.0：全作用域反查「旧记录 → 修正它的新记录」（工具层用）。 */
+  correctedByMap(): Record<string, string> {
+    return this.impl.correctedByMap()
+  }
+
   /** 面板新建记忆 / 规则。 */
   createRecord(input: Parameters<LocalMemoryService['createRecord']>[0]): Promise<MemoryRecord> {
     return this.impl.createRecord(input)

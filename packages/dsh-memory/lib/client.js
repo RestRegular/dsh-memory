@@ -7005,8 +7005,11 @@ window.__ModuleLoader__.load({
           // 0.32.0：归档开关可以在同一次点击里翻转，此时 state 还没更新，
           // 所以允许调用方把新值显式传进来（extraF）。
           const withArchived = extraF?.archived !== undefined ? extraF.archived : showArchived
+          // 0.52.0：ID 搜索——粘完整 UUID / 8 位短 id 时走 /records 的 id 过滤，
+          // 而不是语义检索（向量不会按 id 命中）。其它查询维持原逻辑。
+          const idLike = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$|^[0-9a-f]{8}$/i.test(qq.trim())
           // 空查询在语义模式下没有意义(embedding 空串),直接列全部记录。
-          const semanticSearch = sem && qq.trim() !== ''
+          const semanticSearch = sem && qq.trim() !== '' && !idLike
           if (ss) params.set('scope', ss)
           if (qq.trim()) params.set('q', qq.trim())
           // 0.32.0：归档默认不出现在列表里，开关显式请求时才带上。
@@ -7404,7 +7407,7 @@ window.__ModuleLoader__.load({
       const toolbar = h('div', { className: 'row toolbar' },
         h('input', {
           type: 'text',
-          placeholder: semantic ? '描述你要找的记忆，回车语义检索' : '搜索内容、类型或标签',
+          placeholder: semantic ? '描述你要找的记忆，回车语义检索（粘 ID 自动按 ID 查）' : '搜索内容、类型、标签或 ID',
           value: q,
           onChange: (e) => setQ(e.target.value),
           onKeyDown: (e) => { if (e.key === 'Enter') load(q, scopeFilter) },

@@ -121,7 +121,7 @@ export function renderSearchResult(value              , label            )      
       continue
     }
     const tags = joinList(hit.tags)
-    const meta = `${label(hit.scope)}/${hit.kind}${tags === '' ? '' : ` · ${tags}`}`
+    const meta = `${label(hit.scope)}/${hit.kind}${tags === '' ? '' : ` · ${tags}`}${hit.supersededBy === undefined ? '' : ` · 已被修正 ${shortId(hit.supersededBy)}`}`
     shown.push(`[${hit.score.toFixed(3)}] ${shortId(hit.id)} (${meta}) ${hit.summary}`)
   }
   const body = [shown.join('\n'), bare.join('\n')].filter((part) => part !== '').join('\n\n')
@@ -286,6 +286,9 @@ export function renderGetResult(value           , label            )         {
     }
     if (fields.has('supersedes') && typeof record.supersedes === 'string' && record.supersedes !== '') {
       meta.push(`修正 ${shortId(record.supersedes)}`)
+    }
+    if (fields.has('supersededBy') && typeof record.supersededBy === 'string' && record.supersededBy !== '') {
+      meta.push(`已被修正 ${shortId(record.supersededBy)}`)
     }
     if (fields.has('initial') && record.initial === true) meta.push('初始记录')
     const head = `[${record.id}]${meta.length > 0 ? ` (${meta.join(' · ')})` : ''}`

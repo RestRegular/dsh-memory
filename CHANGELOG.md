@@ -2,6 +2,14 @@
 
 本项目的版本记录。安装 id 与 npm 版本一一对应。
 
+## 0.52.0 — 修正链可见 + 面板 ID 搜索 + 修正链查询
+
+- **问题**：跨作用域修正的旧记录（如 global 的旧记忆被自定义作用域的新记忆修正）在面板与工具结果里都看不到「被谁修正」，仍被当成现行记录显示；面板搜索框粘 ID 搜不到；工具无法一次取出一条记忆的整条修正链。
+- **修复：supersededBy 反查改为全作用域**。面板 `collectScope` / `wireHit` / `/update` 回显与工具层 `memory_search` / `memory_get` 统一走全作用域只读反查（`correctedByMap`），旧记录带 `supersededBy`、显示「已被修正」徽标、默认筛选隐藏；`memory_get` 新增 `supersededBy` 字段、`memory_search` 结果带 `supersededBy`。
+- **新功能：面板 ID 搜索**。搜索框粘完整 UUID 或 8 位短 id 时按 id 前缀匹配（走 `/records` 而非语义检索），快速定位记忆。
+- **新功能：修正链查询**。`memory_get` 新增 `chain=true`，沿 `supersedes`（向前）+ `supersededBy`（向后）双向展开、跨作用域，最多 50 条，链上记录同样过可见域。
+- 回归守卫：`settings-api.test.ts` 新增跨作用域反查与 ID 搜索用例，`tools.test.ts` 新增 `supersededBy` 字段与 `chain=true` 用例。全套 751 例 750 pass / 1 skipped。
+
 ## 0.51.3 — 修复申请理由 / 申请说明 long text 不省略的问题
 
 - **问题**：审批卡的「申请理由 / 申请说明」设了单行省略，但实测长文本没有截断成 `...`。根因是值容器同时带 `mem-approval-info-value` 与 `mem-approval-command` / `mem-approval-desc`，后者的 `flex:none` 定义在后面、优先级相同，盖掉了值容器的 `flex:1`，条目按内容宽度撑开，内层 `text-overflow:ellipsis` 永远不触发。

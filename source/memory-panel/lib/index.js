@@ -284,12 +284,31 @@ function wireRecord(rec, scopeStore, supersededBy = null) {
   }
 }
 
-function collectScope(scopeStore) {
-  // supersedes 是"新记录 → 旧记录"的指向;反查一次,给旧记录标上"已被修正"。
+/**
+ * 全局反查 "旧记录 id → 修正它的新记录 id"。
+ *
+ * supersedes 记在**新记录**上,且 0.36.0 起支持跨作用域(global 的修正版能修正
+ * project / 自定义作用域里的旧记录)。所以反查必须扫**所有已加载 scope**,不能
+ * 只看旧记录自己所在的那个 store —— 否则跨作用域修正的旧记录永远拿不到
+ * supersededBy,面板就不显示"已被修正"徽标、也不被默认筛选隐藏。
+ * 只读扫描:peek 不创建 scope,失败时退回空 map,绝不让面板展示因此中断。
+ */
+function buildCorrectedByMap(store) {
   const correctedBy = new Map()
-  for (const rec of scopeStore.records.values()) {
-    if (rec.supersedes) correctedBy.set(rec.supersedes, rec.id)
-  }
+  try {
+    for (const scopeStore of store.allScopes()) {
+      for (const rec of scopeStore.records.values()) {
+        const value = rec.supersedes
+        if (typeof value === 'string' && value !== '') correctedBy.set(value, rec.id)
+        else if (Array.isArray(value)) for (const id of value) if (typeof id === 'string' && id !== '') correctedBy.set(id, rec.id)
+      }
+    }
+  } catch { /* 反查是展示增强:拿不到就当没有修正关系,不影响记录枚举 */ }
+  return correctedBy
+}
+
+function collectScope(scopeStore, correctedBy = new Map()) {
+  // supersedes 是"新记录 → 旧记录"的指向;全局反查一次,给旧记录标上"已被修正"。
   const out = []
   for (const rec of scopeStore.records.values()) out.push(wireRecord(rec, scopeStore, correctedBy.get(rec.id) ?? null))
   return out.sort((a, b) => b.updatedAt - a.updatedAt)
@@ -1222,6 +1241,8 @@ async function handle(ctx, routePath, req, res) {
       const rows = []
       let records = []
       let blockedCount = 0
+      // 全局反查一次(跨作用域修正):旧记录拿得到"被谁修正"。
+      const correctedBy = buildCorrectedByMap(store)
       for (const scope of liveScopes) {
         const scopeStore = store.peek(scope) // 只读：不创建作用域文件
         const scopeHit = blockedScopes.get(scope)
@@ -1232,7 +1253,7 @@ async function handle(ctx, routePath, req, res) {
           ...(scopeHit !== undefined ? { blocked: true, blockedLevel: scopeHit.level } : {}),
         })
         if (scopeStore === undefined) continue
-        for (const rec of collectScope(scopeStore)) {
+        for (const rec of collectScope(scopeStore, correctedBy)) {
           const hit = blockOf(rec)
           if (hit !== undefined) {
             blockedCount += 1
@@ -1600,13 +1621,20 @@ async function handle(ctx, routePath, req, res) {
         }
       }
       let records = []
+      // 全局反查一次(跨作用域修正):/records 列表的旧记录也要拿到 supersededBy。
+      const correctedBy = buildCorrectedByMap(store)
       for (const s of stores) {
         if (hiddenScopes.has(s.scope)) continue
-        records.push(...collectScope(s))
+        records.push(...collectScope(s, correctedBy))
       }
       if (query) {
+        // 0.52.0：ID 搜索——q 长得像完整 UUID 或 8 位短 id 时按 id 前缀匹配，
+        // 这样用户把工具/审计里的 id 直接粘进搜索框就能定位记录，不必切入口。
+        const idLike = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$|^[0-9a-f]{8}$/i.test(query)
+        const lowerQuery = query.toLowerCase()
         records = records.filter((r) =>
-          r.content.toLowerCase().includes(query)
+          (idLike && r.id.toLowerCase().startsWith(lowerQuery))
+          || r.content.toLowerCase().includes(query)
           || r.kind.toLowerCase().includes(query)
           || r.tags.some((t) => t.toLowerCase().includes(query)))
       }
@@ -1638,18 +1666,14 @@ async function handle(ctx, routePath, req, res) {
         return
       }
       const totalRecords = scopes.reduce((n, s) => n + s.records.size, 0)
+      // 全局反查一次(跨作用域修正):搜索结果里的旧记录也要标出被谁修正。
+      const correctedBy = buildCorrectedByMap(store)
       const wireHit = (hit) => {
         const scopeStore = store.peek(hit.record.scope)
-        let supersededBy = null
-        if (scopeStore !== undefined) {
-          for (const other of scopeStore.records.values()) {
-            if (other.supersedes === hit.record.id) { supersededBy = other.id; break }
-          }
-        }
         const record = wireRecord(
           hit.record,
           scopeStore ?? { embedPending: new Map(), vectors: new Map() },
-          supersededBy,
+          correctedBy.get(hit.record.id) ?? null,
         )
         return typeof hit.score === 'number' ? { ...record, score: hit.score } : record
       }
@@ -1674,7 +1698,7 @@ async function handle(ctx, routePath, req, res) {
         const lowercase = text.toLowerCase()
         const hits = []
         for (const s of scopes) {
-          for (const r of collectScope(s)) {
+          for (const r of collectScope(s, correctedBy)) {
             if (r.content.toLowerCase().includes(lowercase)
               || r.kind.toLowerCase().includes(lowercase)
               || r.tags.some((t) => t.toLowerCase().includes(lowercase))) hits.push({ record: r })
@@ -1711,10 +1735,8 @@ async function handle(ctx, routePath, req, res) {
         else if (typeof body.ttlMs === 'number' && body.ttlMs > 0) input.ttlMs = body.ttlMs
         const { record, superseded } = await memory.reviseRecord(input)
         const scopeStore = store.peek(record.scope) ?? { embedPending: new Map(), vectors: new Map() }
-        let supersededBy = null
-        for (const other of scopeStore.records.values()) {
-          if (other.supersedes === record.id) { supersededBy = other.id; break }
-        }
+        // 全局反查一次(跨作用域修正):修正版本身若又被别的记录修正,也要如实标出。
+        const supersededBy = buildCorrectedByMap(store).get(record.id) ?? null
         console.log(`[dsh-memory-panel] 修正记忆 ${superseded} -> ${record.id}`)
         writeJson(res, { ok: true, value: { record: wireRecord(record, scopeStore, supersededBy), superseded } })
         return

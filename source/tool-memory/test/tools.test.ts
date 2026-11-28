@@ -148,6 +148,73 @@ test('renderSearchResult：一行一条，含分数/短 id/标签/摘要，不�
   assert.equal(renderSearchResult({ records: [] }, label), '没有找到相关记忆。')
 })
 
+// 0.52.0：反向修正关系（supersededBy）走全作用域反查，跨作用域也算。
+const OLD_ID = 'aaaaaaaa-1111-2222-3333-444444444444'
+const NEW_ID = 'bbbbbbbb-1111-2222-3333-444444444444'
+const oldRecord = {
+  id: OLD_ID, scope: 'global', kind: 'fact', content: '旧口径', tags: [],
+  importance: 0.5, createdAt: 1, updatedAt: 2,
+}
+const serviceWithReverse = {
+  ...service,
+  search: async () => [{ record: oldRecord, score: 0.7 }],
+  getByIds: (ids: string[]) => [oldRecord].filter((r) => ids.some((id) => r.id === id || r.id.startsWith(id))),
+  correctedByMap: () => ({ [OLD_ID]: NEW_ID }),
+}
+
+test('0.52.0 memory_search 命中旧记录时带上 supersededBy（跨作用域）', async () => {
+  const tool = memorySearchTool({ getService: () => serviceWithReverse })
+  const result = await tool.execute({ query: '旧口径' })
+  assert.equal(result.records[0]!.supersededBy, NEW_ID)
+  const text = renderSearchResult(result, label)
+  assert.match(text, /已被修正 bbbbbbbb/, '渲染里带短 id 的已被修正标记')
+})
+
+test('0.52.0 memory_get 的 supersededBy 字段可见，渲染带标记', async () => {
+  const tool = memoryGetTool({ getService: () => serviceWithReverse })
+  const result = await tool.execute({ ids: [OLD_ID], fields: ['content', 'supersededBy'] })
+  assert.deepEqual(result.records[0], { id: OLD_ID, content: '旧口径', supersededBy: NEW_ID })
+  const text = renderGetResult(result, label)
+  assert.match(text, /已被修正 bbbbbbbb/)
+})
+
+test('0.52.0 老 provider 没有 correctedByMap 时工具照常工作，不补字段', async () => {
+  const tool = memorySearchTool({ getService: () => service })
+  const result = await tool.execute({ query: 'pnpm' })
+  assert.equal(result.records[0]!.supersededBy, undefined)
+})
+
+// 修正链：A(旧) <- B(中) <- C(新)，B.supersedes=A，C.supersedes=B；从 B 出发 chain 取全链。
+const CHAIN_A = 'aaaaaaaa-0000-0000-0000-000000000001'
+const CHAIN_B = 'aaaaaaaa-0000-0000-0000-000000000002'
+const CHAIN_C = 'aaaaaaaa-0000-0000-0000-000000000003'
+const mk = (id: string, supersedes?: string) => ({
+  id, scope: 'global', kind: 'fact', content: `内容-${id}`, tags: [],
+  importance: 0.5, createdAt: 1, updatedAt: 2, ...(supersedes ? { supersedes } : {}),
+})
+const chainRecords = [mk(CHAIN_A), mk(CHAIN_B, CHAIN_A), mk(CHAIN_C, CHAIN_B)]
+const chainService = {
+  ...service,
+  getByIds: (ids: string[]) => chainRecords.filter((r) => ids.some((id) => r.id === id || r.id.startsWith(id))),
+  correctedByMap: () => ({ [CHAIN_A]: CHAIN_B, [CHAIN_B]: CHAIN_C }),
+}
+
+test('0.52.0 memory_get chain=true 沿修正链双向取全记录（跨作用域）', async () => {
+  const tool = memoryGetTool({ getService: () => chainService })
+  const result = await tool.execute({ ids: [CHAIN_B], chain: true, fields: ['content', 'supersededBy'] })
+  assert.deepEqual(new Set(result.records.map((r) => r.id)), new Set([CHAIN_A, CHAIN_B, CHAIN_C]))
+  // A 被 B 修正、B 被 C 修正、C 是链尾
+  assert.equal(result.records.find((r) => r.id === CHAIN_A)!.supersededBy, CHAIN_B)
+  assert.equal(result.records.find((r) => r.id === CHAIN_B)!.supersededBy, CHAIN_C)
+  assert.equal('supersededBy' in result.records.find((r) => r.id === CHAIN_C)!, false)
+})
+
+test('0.52.0 memory_get 默认 chain=false，只取请求的那一条', async () => {
+  const tool = memoryGetTool({ getService: () => chainService })
+  const result = await tool.execute({ ids: [CHAIN_B], fields: ['content'] })
+  assert.deepEqual(result.records.map((r) => r.id), [CHAIN_B])
+})
+
 test('renderGetResult：默认正文 + 基本元数据；只取字段时不输出正文行', () => {
   const full = renderGetResult(
     {

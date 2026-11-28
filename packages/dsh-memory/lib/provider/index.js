@@ -1480,6 +1480,26 @@ export class LocalMemoryService                             {
   }
 
   /**
+   * 0.52.0：全作用域只读反查「旧记录 id → 修正它的新记录 id」。
+   * supersedes 记在新记录上且跨作用域（0.36.0），旧记录自身看不到反向关系；
+   * 这里给工具层/面板一个权威口径，让"被谁修正"在检索与详情里可见。
+   * 只读、不发现、不创建；一条旧 id 被多条修正时保留最后扫到的（不稳定但够用）。
+   */
+  correctedByMap()                         {
+    const out                         = {}
+    for (const store of this.store.allScopes()) {
+      for (const record of store.records.values()) {
+        const value = supersedesOf(record)
+        if (typeof value === 'string' && value.length > 0) out[value] = record.id
+        else if (Array.isArray(value)) {
+          for (const entry of value) if (typeof entry === 'string' && entry.length > 0) out[entry] = record.id
+        }
+      }
+    }
+    return out
+  }
+
+  /**
    * 同步列记录(只读、不触发磁盘发现)。系统提示里的「硬性规则」段每步都要
    * 渲染,必须是同步的;这里直接读已加载 scope 的内存快照。
    *
