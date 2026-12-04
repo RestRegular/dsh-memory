@@ -58,7 +58,7 @@ JSONL 落盘 · 本机向量检索 · 七个模型工具 · 自动召回 · 硬�
 | **状态记忆** | `kind: state` 默认 7 天 TTL；注入带「状态，使用前验证」；过期后默认不进检索 / 摘要 / 召回，但 `memory_get` 与面板仍可取 |
 | **流程索引** | `kind: procedure` 的目录进系统提示：按当前工作区 + 触发词（工具名 / 关键词）列 `id · 触发词 → 标题`，需要时再用 `memory_get` 取全文 |
 | **可视化管理** | 记录页分「**记忆** / **作用域**」两个子标签页：记忆侧浏览 / 搜索 / 新建 / 编辑 / 删除（编辑生成修正版），并**可主动做语义检索**（与 `memory_search` 同一套排序）、有「是否被修正」筛选；作用域侧列出每个域的名称、**用途**、记忆条数与最近更新（与 `memory_scopes` 目录同源），**可直接编辑用途与别名**（0.29.0，别名可选、留空即移除），可一键跳到该域的记忆列表；**记忆图**页有三种视图（记忆树 / 2D 星图 / 3D 星图，0.39.0 新增 3D），都展示作用域、类型与修正链；设置改完即存；导入导出 |
-| **一键向量后端** | 面板里下载 llama.cpp 运行时与内置模型，按 CPU / 内存 / 显卡推荐；换模型自动重建向量。查发行版列表走 GitHub API：设了 `GITHUB_TOKEN` / `GH_TOKEN` 就是 5000 次/小时，没设是匿名 60 次/小时**按出口 IP 算**（0.34.1 起限流会报恢复时间与解法，并会用近期缓存把安装走完） |
+| **一键向量后端** | 面板里下载 llama.cpp 运行时与内置模型，按 CPU / 内存 / 显卡推荐；换模型自动重建向量。查发行版列表走 GitHub API：额度按 `GITHUB_TOKEN` / `GH_TOKEN` 环境变量 → **本机 `gh auth login` 的登录态** → 匿名的顺序取，前两者与复用 gh 登录态都是 5000 次/小时，全没有才是匿名 60 次/小时**按出口 IP 算**（0.34.1 起限流会报恢复时间与解法，并会用近期缓存把安装走完；进度第一行会写明本次走的是哪种额度，`autoInstall.useGhCliToken: false` 可关掉复用；Windows 也认 `%AppData%\GitHub CLI\hosts.yml`） |
 | **跨进程安全** | 每个作用域一把写锁，锁内重新读盘再合并；多个 DSH 实例或 MCP server 共用一个 store 不丢数据 |
 
 ## 界面
@@ -514,6 +514,28 @@ retrieval:
 
 `spawn.enabled: true` 时，应用启动会后台拉起向量服务、退出时自动关闭；带 PID 文件的遗留实例会被接管，
 没有 PID 文件的外部实例不接管。
+
+GitHub API 额度（装运行时/模型时查 llama.cpp 发行版用）按这个顺序取，命中即用：
+`GITHUB_TOKEN` → `GH_TOKEN` → **本机 gh CLI 的登录态** → 匿名。
+前三种都是 5000 次/小时，只有全都没有才是匿名 60 次/小时。所以**已经 `gh auth login` 过的机器开箱就用认证额度**，
+不需要再做任何配置。
+
+gh 登录态按 gh 自己的顺序找 `hosts.yml`：`GH_CONFIG_DIR` →（Windows）`%AppData%\GitHub CLI\hosts.yml`
+→ `~/.config/gh/hosts.yml`（`XDG_CONFIG_HOME` 可替换后者）。**Windows 用户不必额外配置** —— gh 在 Windows 上
+把凭据写在 `%AppData%` 而不是 `~/.config`，这两条路径都会找。不想让插件读 gh 登录态就写
+`autoInstall: { useGhCliToken: false }`：
+
+```yaml
+retrieval:
+  vector:
+    autoInstall:
+      useGhCliToken: false           # 默认 true：复用本机 gh 登录态
+      # dir: '~/.dsh/memory-vector'  # 装到哪（默认就在这里）
+      # modelSources: ['https://…/model.gguf']  # 覆盖模型下载源顺序
+```
+
+token 只会进发往 `api.github.com` 的 `Authorization` 头：模型下载源是 hf-mirror / ModelScope / huggingface，
+不会收到它，也不会出现在任何日志、进度文案或错误信息里。
 
 ## 配置
 

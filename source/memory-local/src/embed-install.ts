@@ -61,10 +61,27 @@ const USER_AGENT = 'dsh-memory-local-installer'
  */
 const TOKEN_ENV_VARS = ['GITHUB_TOKEN', 'GH_TOKEN'] as const
 /**
- * gh CLI 的登录态落在哪（`gh auth login` 写的 hosts.yml）。
+ * gh CLI 的登录态（`gh auth login` 写的 hosts.yml）落在哪 —— 必须按 **gh 自己的**
+ * 查找顺序找，不能只认 `~/.config/gh`：
+ *
+ *   GH_CONFIG_DIR → XDG_CONFIG_HOME/gh →（仅 Windows）%AppData%\GitHub CLI → ~/.config/gh
+ *
+ * Windows 上 gh 根本不读 `~/.config/gh`（它用 Go 的 os.UserConfigDir，也就是
+ * %AppData%），先往后放一位是硬需求：本项目绝大多数用户是 Windows，只认 XDG 路径
+ * 等于这个功能在主力平台上完全不生效（[go-gh 的 ConfigDir][1] 就是这套顺序）。
+ *
  * 只在环境变量都没有时才去读它 —— 显式设置永远优先于「机器上碰巧登录过」。
+ *
+ * [1]: https://github.com/cli/go-gh/blob/trunk/pkg/config/config.go
  */
-const GH_HOSTS_FILE = join('.config', 'gh', 'hosts.yml')
+const GH_CONFIG_DIR_ENV = 'GH_CONFIG_DIR'
+const XDG_CONFIG_HOME_ENV = 'XDG_CONFIG_HOME'
+const APPDATA_ENV = 'APPDATA'
+/** gh 在 Windows 下把配置放进 %AppData% 的这个子目录（不是 `gh`）。 */
+const GH_WINDOWS_DIR_NAME = join('GitHub CLI')
+/** 其余平台的默认位置（也是 Windows 上 gh 最后才会看的地方）。 */
+const GH_XDG_DEFAULT = join('.config', 'gh')
+const GH_HOSTS_NAME = 'hosts.yml'
 /**
  * 进度文案里的额度来源。故意写成用户看得懂的中文短句，而不是内部枚举值 ——
  * 面板会把这行字直接显示出来。
@@ -733,16 +750,56 @@ function isAbortError(error: unknown): boolean {
  *
  * 优先级最低：显式 opts.token > 环境变量 > gh 登录态。用户显式设置的永远赢。
  */
-export function readGhCliToken(env: NodeJS.ProcessEnv = process.env): string | null {
-  // gh 自己的配置目录优先（GH_CONFIG_DIR 是 gh 官方支持的覆盖点）。
-  const configDir = env.GH_CONFIG_DIR?.trim()
-  const file = configDir !== undefined && configDir !== '' ? join(configDir, 'hosts.yml') : join(homedir(), GH_HOSTS_FILE)
-  let raw: string
+export function readGhCliToken(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  for (const file of ghHostsFiles(env, platform)) {
+    const raw = readTextFile(file)
+    if (raw === null) continue
+    const token = parseGhHostsToken(raw)
+    if (token !== null) return token
+  }
+  return null
+}
+
+/**
+ * gh 可能放 hosts.yml 的位置，按 gh 自己的优先级排好（见 GH_CONFIG_DIR_ENV 上的注释）。
+ * 只算候选路径，不碰磁盘 —— 方便测试直接断言顺序。
+ */
+export function ghHostsFiles(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
+  const files: string[] = []
+  // ① GH_CONFIG_DIR 是 gh 官方支持的覆盖点，且在各平台都生效。
+  const override = env[GH_CONFIG_DIR_ENV]?.trim()
+  if (override !== undefined && override !== '') files.push(join(override, GH_HOSTS_NAME))
+  // ② XDG_CONFIG_HOME 在 Unix 上是 gh 的默认位置；Windows 上 gh 不以它为准，但也照收
+  //   （设了就是用户明确的意图，排在 %AppData% 之后）。
+  const xdg = env[XDG_CONFIG_HOME_ENV]?.trim()
+  const home = homedir()
+  const xdgFile = xdg !== undefined && xdg !== '' ? join(xdg, 'gh', GH_HOSTS_NAME) : join(home, GH_XDG_DEFAULT, GH_HOSTS_NAME)
+  // ③ Windows 的默认位置：%AppData%\GitHub CLI\hosts.yml。
+  const appData = env[APPDATA_ENV]?.trim()
+  if (platform === 'win32') {
+    if (appData !== undefined && appData !== '') files.push(join(appData, GH_WINDOWS_DIR_NAME, GH_HOSTS_NAME))
+    // Windows 上 XDG 那条（~/.config/gh）只是兜底，放在 gh 真正会用的位置之后。
+    files.push(xdgFile)
+  } else {
+    files.push(xdgFile)
+  }
+  return files
+}
+
+/** 读一个文本文件，读不到（不存在/没权限/是目录）一律 null —— 调用方据此继续找下一个候选。 */
+function readTextFile(file: string): string | null {
   try {
-    raw = readFileSync(file, 'utf8')
+    return readFileSync(file, 'utf8')
   } catch {
     return null
   }
+}
+
+/** 从 hosts.yml 文本里取 `github.com:` 段的 oauth_token；格式不认识就 null，绝不抛。 */
+function parseGhHostsToken(raw: string): string | null {
   let host = ''
   for (const line of raw.split('\n')) {
     // 顶层主机键：`github.com:` 或 `example.com:`

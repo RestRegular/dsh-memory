@@ -15,7 +15,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync, gzipSync, inflateRawSync } from 'node:zlib'
 import {
@@ -27,6 +27,7 @@ import {
   pickRuntimeAsset,
   runtimeAssetPattern,
   runtimeDownloadSources,
+  ghHostsFiles,
   readGhCliToken,
   type InstallProgress,
 } from '../src/embed-install.ts'
@@ -1051,6 +1052,40 @@ test('gh 登录态读取失败的各种形态一律返回 null，绝不抛异常
   } finally {
     rmSync(noGithub, { recursive: true, force: true })
     rmSync(onlyEnterprise, { recursive: true, force: true })
+  }
+})
+
+test('gh hosts.yml 的候选位置按 gh 自己的顺序：GH_CONFIG_DIR → Windows %AppData% → ~/.config/gh', () => {
+  const xdgDefault = join(homedir(), '.config', 'gh', 'hosts.yml')
+  // ① GH_CONFIG_DIR 永远第一，且各平台都生效。
+  assert.deepEqual(ghHostsFiles({ GH_CONFIG_DIR: '/cfg' }, 'linux'), [join('/cfg', 'hosts.yml'), xdgDefault])
+  // ② Windows：%AppData%\GitHub CLI\hosts.yml 必须排在 ~/.config/gh 之前 ——
+  //    这正是 gh 在 Windows 上的默认位置，排错了这个功能在主力平台就完全不生效。
+  const win = ghHostsFiles({ APPDATA: 'C:\\Users\\me\\AppData\\Roaming' }, 'win32')
+  assert.equal(win[0], join('C:\\Users\\me\\AppData\\Roaming', 'GitHub CLI', 'hosts.yml'))
+  assert.equal(win[1], xdgDefault, 'Windows 上 XDG 只是兜底，排在 %AppData% 之后')
+  // ③ 非 Windows 不掺 %AppData%（哪怕 env 里有，也像 Linux/macOS 一样只认 XDG）。
+  assert.deepEqual(ghHostsFiles({ APPDATA: 'C:\\Users\\me\\AppData\\Roaming' }, 'linux'), [xdgDefault])
+  // ④ XDG_CONFIG_HOME 覆盖默认的 ~/.config。
+  assert.deepEqual(ghHostsFiles({ XDG_CONFIG_HOME: '/xdg' }, 'darwin'), [join('/xdg', 'gh', 'hosts.yml')])
+})
+
+test('Windows 上真的能从 %AppData%\\GitHub CLI\\hosts.yml 读到登录态', () => {
+  // 造一个假的 %AppData%，里面正是 gh 在 Windows 的默认位置。
+  const appData = tempDir('dsh-gh-appdata-')
+  const ghDir = join(appData, 'GitHub CLI')
+  mkdirSync(ghDir, { recursive: true })
+  const empty = tempDir('dsh-gh-empty-')
+  try {
+    writeFileSync(join(ghDir, 'hosts.yml'), 'github.com:\n    oauth_token: gho_from_appdata\n    user: octocat\n', 'utf8')
+    // GH_CONFIG_DIR 指向空目录：它排第一但读不到 token，应继续往下找到 %AppData%。
+    assert.equal(readGhCliToken({ APPDATA: appData, GH_CONFIG_DIR: empty }, 'win32'), 'gho_from_appdata')
+    // GH_CONFIG_DIR 里有 token 时它更优先。
+    writeFileSync(join(empty, 'hosts.yml'), 'github.com:\n    oauth_token: gho_from_override\n', 'utf8')
+    assert.equal(readGhCliToken({ APPDATA: appData, GH_CONFIG_DIR: empty }, 'win32'), 'gho_from_override')
+  } finally {
+    rmSync(appData, { recursive: true, force: true })
+    rmSync(empty, { recursive: true, force: true })
   }
 })
 
