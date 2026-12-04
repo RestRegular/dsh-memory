@@ -36,6 +36,7 @@
  *   <root>/llama-server.log              ← 托管启动时追加的日志
  */
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
                                           
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { gunzipSync, inflateRawSync } from 'node:zlib'
@@ -59,6 +60,21 @@ const USER_AGENT = 'dsh-memory-local-installer'
  * 公司/校园网、CI 里几乎必然被别的进程吃掉 —— issue #5 就是撞在这一条上。
  */
 const TOKEN_ENV_VARS = ['GITHUB_TOKEN', 'GH_TOKEN']         
+/**
+ * gh CLI 的登录态落在哪（`gh auth login` 写的 hosts.yml）。
+ * 只在环境变量都没有时才去读它 —— 显式设置永远优先于「机器上碰巧登录过」。
+ */
+const GH_HOSTS_FILE = join('.config', 'gh', 'hosts.yml')
+/**
+ * 进度文案里的额度来源。故意写成用户看得懂的中文短句，而不是内部枚举值 ——
+ * 面板会把这行字直接显示出来。
+ */
+const TOKEN_SOURCE_LABEL = {
+  explicit: '已用配置的 token，5000 次/小时',
+  env: '已用环境变量里的 token，5000 次/小时',
+  'gh-cli': '已复用本机 gh 登录态，5000 次/小时',
+  anonymous: '未登录 GitHub，匿名 60 次/小时（按出口 IP 算）',
+}
 /**
  * 发行版列表的落盘缓存（放在 `<root>/llamacpp/` 里：这个目录本来就是安装器自己的，
  * 卸载时会一起清掉）。作用有两个：
@@ -688,6 +704,51 @@ function parseContentLength(header               )                {
   return Number.isFinite(value) && value >= 0 ? value : null
 }
 
+/**
+ * 从 gh CLI 的登录态里读一个 token（只读 github.com 那一段）。
+ *
+ * 为什么值得做：匿名额度是**按出口 IP** 算的 60 次/小时，公司/校园网/CI 里几乎
+ * 必然被别的进程吃光（issue #5），而「机器上已经 `gh auth login` 过」是很普遍的
+ * 状态 —— 让用户为了装一个向量后端再手动复制一个 token 到环境变量，是白费的摩擦。
+ *
+ * 三条硬约束：
+ *  - **零依赖**：hosts.yml 只取 `github.com:` 段下的 `oauth_token` 一行，不引 YAML 库
+ *    （这个模块的整套设计前提就是零运行时依赖，见文件头）；
+ *  - **只读、不写、不执行**：不调 `gh` 子进程（省掉 PATH/超时/CLI 未装的一堆分支），
+ *    只 readFileSync；文件不存在/没权限/格式不认识一律返回 null，绝不抛；
+ *  - **不泄漏**：返回的字符串只会进 `Authorization` 头发给 api.github.com，
+ *    不进任何 message / 进度文案（见 tokenSource 的用法）。
+ *
+ * 优先级最低：显式 opts.token > 环境变量 > gh 登录态。用户显式设置的永远赢。
+ */
+export function readGhCliToken(env = process.env) {
+  // gh 自己的配置目录优先（GH_CONFIG_DIR 是 gh 官方支持的覆盖点）。
+  const configDir = env.GH_CONFIG_DIR?.trim()
+  const file = configDir !== undefined && configDir !== '' ? join(configDir, 'hosts.yml') : join(homedir(), GH_HOSTS_FILE)
+  let raw
+  try {
+    raw = readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+  let host = ''
+  for (const line of raw.split('\n')) {
+    // 顶层主机键：`github.com:` 或 `example.com:`
+    const top = /^([^\s#][^:]*):\s*$/.exec(line)
+    if (top !== null) {
+      host = top[1].trim()
+      continue
+    }
+    if (host !== 'github.com') continue
+    // 值可能是裸的、也可能带引号；只取第一段非空内容。
+    const match = /^\s+oauth_token:\s*(.+?)\s*$/.exec(line)
+    if (match === null) continue
+    const value = match[1].replace(/^['"]|['"]$/g, '').trim()
+    if (value !== '') return value
+  }
+  return null
+}
+
 function isAbortError(error         )          {
   if (typeof error !== 'object' || error === null) return false
   return (error                      ).name === 'AbortError'
@@ -980,7 +1041,11 @@ export class VectorInstaller {
   )                        {
     const pattern = runtimeAssetPattern(platform, arch, flavor)
     const label = `${platform}-${arch} ${flavor}`
-    this.report(gen, { message: `正在查询 llama.cpp 最新构建（${label}）` })
+    // 把额度来源说清楚：撞限流时用户第一眼要知道「现在是不是已经在用登录态」，
+    // 否则只会照着报错重试，而问题其实在别处（代理/区域策略）。文案只描述来源，
+    // 绝不出现 token 本身。
+    const quota = TOKEN_SOURCE_LABEL[this.tokenSource()]
+    this.report(gen, { message: `正在查询 llama.cpp 最新构建（${label}，${quota}）` })
     // 注意：不要用 /releases/latest。llama.cpp 的 b#### 构建线全部带
     // prerelease:true，而 latest 只认正式版，现在返回的是一个与本项目无关的
     // v0.6.0（资产只有 nightly-tag.txt）——照它匹配必然失败。正确做法是拉倒序
@@ -1144,7 +1209,16 @@ export class VectorInstaller {
     }
   }
 
-  /** 本次安装用的 GitHub token：显式注入优先（给了就只认它，测试可传 '' 强制匿名），其次环境变量。 */
+  /**
+   * 本次安装用的 GitHub token，按优先级取：
+   *  ① 显式注入（给了就只认它，测试可传 '' 强制匿名）；
+   *  ② `GITHUB_TOKEN` / `GH_TOKEN` 环境变量；
+   *  ③ 本机 gh CLI 的登录态（`gh auth login` 过就直接用，见 readGhCliToken）。
+   *
+   * ③ 是 issue #5 的延伸：匿名额度按出口 IP 算，挂梯子/公司网/校园网下 60 次/小时
+   * 很容易早被吃光，而「这台机器已经登录过 gh」是绝大多数开发者的常态 —— 复用它是
+   * 零成本的提额，不该逼用户再手工配一遍环境变量。
+   */
           token()                {
     if (this.opts.token !== undefined) {
       const explicit = this.opts.token.trim()
@@ -1154,7 +1228,25 @@ export class VectorInstaller {
       const value = process.env[name]?.trim()
       if (value !== undefined && value !== '') return value
     }
-    return null
+    if (this.opts.ghCliToken !== undefined) {
+      const injected = this.opts.ghCliToken.trim()
+      return injected === '' ? null : injected
+    }
+    return readGhCliToken()
+  }
+
+  /**
+   * 这次安装的额度来源，只用于进度文案 —— **永远不含 token 本身**。
+   * 值语义：'explicit' / 'env' / 'gh-cli' / 'anonymous'。
+   */
+          tokenSource()                                                {
+    if (this.opts.token !== undefined) return this.opts.token.trim() === '' ? 'anonymous' : 'explicit'
+    for (const name of TOKEN_ENV_VARS) {
+      const value = process.env[name]?.trim()
+      if (value !== undefined && value !== '') return 'env'
+    }
+    if (this.token() !== null) return 'gh-cli'
+    return 'anonymous'
   }
 
           async fetchJson(url        , what        )                   {

@@ -2,6 +2,27 @@
 
 本项目的版本记录。安装 id 与 npm 版本一一对应。
 
+## 0.54.0 — 复用本机 gh CLI 登录态，不再撞匿名限流
+
+- **问题（issue #5 的延伸）**：匿名 GitHub API 额度是 **60 次/小时、按出口 IP 算**。挂梯子、公司网、校园网、CI 里
+  这个额度几乎必然被同 IP 的其它进程吃掉，于是「第一次装向量后端」直接失败在「查询 llama.cpp 发行版」这一步 ——
+  而 0.34.1 虽然支持了 `GITHUB_TOKEN` / `GH_TOKEN`，却要求用户为了装个向量后端专门去配一个环境变量。实际上
+  **绝大多数开发机的 `gh` 早就登录过了**，这份登录态白白躺着没用。
+- **复用 gh 登录态**：新增 `readGhCliToken()`，在环境变量都没有时读 `~/.config/gh/hosts.yml`（遵循 `GH_CONFIG_DIR`）
+  里 `github.com` 段的 `oauth_token`，额度从匿名 60 次/小时升到 5000 次/小时。**零依赖、零子进程**：不引 YAML 库、
+  不 `exec` `gh`（省掉 PATH/超时/CLI 未装的分支），只 `readFileSync`；文件不存在、没权限、格式不认识一律返回
+  `null` 并回落匿名，**绝不抛异常**，也不影响「默认不下载、导入零 I/O」的既有约束。
+- **优先级明确**：显式 `InstallerOptions.token` > `GITHUB_TOKEN` / `GH_TOKEN` > gh 登录态 > 匿名。用户显式设的永远赢；
+  传 `token: ''` 仍是「强制匿名」（测试与排障口径不变）。新增 `InstallerOptions.ghCliToken` 仅供测试注入。
+- **可关闭**：配置 `retrieval.vector.autoInstall.useGhCliToken: false` 就不读 gh 登录态（面板/嵌入场景不想让插件碰凭据时用）。
+- **额度来源可见**：安装进度第一行从「正在查询 llama.cpp 最新构建（linux-x64 cpu）」变成带上来源，例如
+  「…，已复用本机 gh 登录态，5000 次/小时」/「…，未登录 GitHub，匿名 60 次/小时（按出口 IP 算）」。
+  撞限流时用户第一眼就能判断「是不是根本没在用登录态」，而不用照着报错反复重试。**文案里永远不含 token 本身。**
+- **只发给 api.github.com**：口径与 0.34.1 一致 —— 模型下载源（hf-mirror / ModelScope / huggingface）不收 token。
+- 测试：`embed-install.test.ts` 新增 4 例 —— 「gh 登录态被复用且只发给 api.github.com」「优先级 显式 > 环境变量 > gh」
+  「读取失败的各种形态返回 null（含不许把企业版 `ghe.*` 的 token 发给 api.github.com）」「复用后限流按已认证口径报、
+  且 token 本体不出现在文案里」。全套 764 例 762 pass / 1 skipped。
+
 ## 0.53.0 — contradicts 冲突关系 + 迁移工具 + list 解限
 
 - **新功能：contradicts 冲突关系**。`memory_save` 新增 `contradicts: string[]`（冲突记忆的完整 id，跨作用域校验，任一找不到即拒绝不部分写入）；`memory_get` 新增 `contradicts=true` 反向查出"哪些记录把请求的记录标为冲突"，`fields` 可选 `contradicts` / `contradictedBy`；面板记录卡显示「冲突 / 有冲突」徽标。只做这一种关系，不做通用关系框架。

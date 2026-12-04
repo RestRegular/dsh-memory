@@ -27,6 +27,7 @@ import {
   pickRuntimeAsset,
   runtimeAssetPattern,
   runtimeDownloadSources,
+  readGhCliToken,
   type InstallProgress,
 } from '../src/embed-install.ts'
 
@@ -944,6 +945,141 @@ test('有 token 时只给 api.github.com 带 Authorization，且限流文案改�
     for (const call of model) assert.equal(call.auth, null, '第三方下载源不能收到 token')
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// ───────────────────── gh CLI 登录态复用（issue #5 的延伸）─────────────────────
+
+/** 造一个只含 github.com 段的 hosts.yml，返回它的目录（配合 GH_CONFIG_DIR）。 */
+function buildGhConfigDir(token: string): string {
+  const dir = tempDir('dsh-gh-config-')
+  writeFileSync(join(dir, 'hosts.yml'), [
+    'ghe.example.com:',
+    '    oauth_token: gho_enterprise_should_not_be_used',
+    '    user: enterprise',
+    'github.com:',
+    '    oauth_token: ' + token,
+    '    git_protocol: https',
+    '    user: octocat',
+    '',
+  ].join('\n'), 'utf8')
+  return dir
+}
+
+test('gh CLI 登录态被复用：环境变量都没有时读 hosts.yml，并只发给 api.github.com', async () => {
+  const root = tempDir('dsh-install-gh-cli-')
+  const configDir = buildGhConfigDir('gho_from_hosts_yml')
+  const saved = { GITHUB_TOKEN: process.env.GITHUB_TOKEN, GH_TOKEN: process.env.GH_TOKEN, GH_CONFIG_DIR: process.env.GH_CONFIG_DIR }
+  try {
+    delete process.env.GITHUB_TOKEN
+    delete process.env.GH_TOKEN
+    process.env.GH_CONFIG_DIR = configDir
+    const runtime = buildRuntimeFixture()
+    const modelBytes = Buffer.alloc(16 * 1024, 5)
+    const authByHost: Array<{ url: string; auth: string | null }> = []
+    const fetchImpl = fakeFetch((url, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      authByHost.push({ url, auth: headers.authorization ?? null })
+      if (url.includes('/releases?')) {
+        return jsonResponse([{ assets: [{ name: runtime.name, browser_download_url: 'https://example.invalid/runtime' }] }])
+      }
+      if (url === 'https://example.invalid/runtime') return streamResponse([runtime.bytes], runtime.bytes.length)
+      return streamResponse([modelBytes], modelBytes.length)
+    })
+    const installer = new VectorInstaller({ root, fetchImpl })
+    installer.start()
+    await waitFor(() => installer.progress.phase === 'done' || installer.progress.phase === 'error', '安装结束')
+    assert.equal(installer.progress.phase, 'done', installer.progress.error ?? installer.progress.message)
+
+    const api = authByHost.filter((call) => call.url.includes('api.github.com'))
+    assert.ok(api.length > 0)
+    for (const call of api) assert.equal(call.auth, 'Bearer gho_from_hosts_yml', 'gh 登录态必须用上')
+    const model = authByHost.filter((call) => call.url.includes(MODEL_FILE_NAME))
+    for (const call of model) assert.equal(call.auth, null, '第三方源仍然不能收到 token')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(configDir, { recursive: true, force: true })
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
+
+test('优先级：显式 token > 环境变量 > gh 登录态', () => {
+  const root = tempDir('dsh-install-token-order-')
+  const configDir = buildGhConfigDir('gho_from_hosts_yml')
+  const saved = { GITHUB_TOKEN: process.env.GITHUB_TOKEN, GH_TOKEN: process.env.GH_TOKEN, GH_CONFIG_DIR: process.env.GH_CONFIG_DIR }
+  const tokenOf = (opts: Record<string, unknown>): string | null =>
+    // token() 是 private：测试里显式取内部方法，只验优先级本身，不发任何请求。
+    (new VectorInstaller({ root, ...opts } as never) as unknown as { token(): string | null }).token()
+  try {
+    process.env.GH_CONFIG_DIR = configDir
+    // ① 显式 token 赢过环境变量与 gh
+    process.env.GITHUB_TOKEN = 'ghp_from_env'
+    assert.equal(tokenOf({ token: 'ghp_explicit' }), 'ghp_explicit')
+    // ② 环境变量赢过 gh 登录态
+    assert.equal(tokenOf({}), 'ghp_from_env')
+    // ③ 环境变量都没有 → 落到 gh 登录态
+    delete process.env.GITHUB_TOKEN
+    delete process.env.GH_TOKEN
+    assert.equal(tokenOf({}), 'gho_from_hosts_yml')
+    // ④ token: '' 是「强制匿名」，不许回落到 gh 登录态（测试与排障要用）
+    assert.equal(tokenOf({ token: '' }), null)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(configDir, { recursive: true, force: true })
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
+
+test('gh 登录态读取失败的各种形态一律返回 null，绝不抛异常', () => {
+  // 目录不存在
+  assert.equal(readGhCliToken({ GH_CONFIG_DIR: '/nonexistent/gh/config/dir' }), null)
+  // 文件存在但没有 github.com 段
+  const noGithub = tempDir('dsh-gh-nogithub-')
+  const onlyEnterprise = tempDir('dsh-gh-enterprise-')
+  try {
+    writeFileSync(join(noGithub, 'hosts.yml'), 'gitlab.com:\n    oauth_token: glpat_xxx\n', 'utf8')
+    assert.equal(readGhCliToken({ GH_CONFIG_DIR: noGithub }), null, '别的 host 的 token 不许混进来')
+    // 只有 enterprise 主机、没有 github.com
+    writeFileSync(join(onlyEnterprise, 'hosts.yml'), 'ghe.example.com:\n    oauth_token: gho_enterprise\n', 'utf8')
+    assert.equal(readGhCliToken({ GH_CONFIG_DIR: onlyEnterprise }), null, '不许把企业版 token 发给 api.github.com')
+  } finally {
+    rmSync(noGithub, { recursive: true, force: true })
+    rmSync(onlyEnterprise, { recursive: true, force: true })
+  }
+})
+
+test('复用 gh 登录态后，限流文案按「已认证」口径报（不是匿名口径）', async () => {
+  const root = tempDir('dsh-install-gh-limited-')
+  const configDir = buildGhConfigDir('gho_limited')
+  const saved = { GITHUB_TOKEN: process.env.GITHUB_TOKEN, GH_TOKEN: process.env.GH_TOKEN, GH_CONFIG_DIR: process.env.GH_CONFIG_DIR }
+  try {
+    delete process.env.GITHUB_TOKEN
+    delete process.env.GH_TOKEN
+    process.env.GH_CONFIG_DIR = configDir
+    const fetchImpl = fakeFetch(() => new Response('rate limited', {
+      status: 403,
+      headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1794858108' },
+    }))
+    const installer = new VectorInstaller({ root, fetchImpl })
+    installer.start()
+    await waitFor(() => installer.progress.phase === 'error', '进入 error')
+    assert.match(installer.progress.message, /限流/)
+    assert.match(installer.progress.message, /5000 次\/小时/, '已认证口径：报 5000 而不是匿名 60')
+    assert.doesNotMatch(installer.progress.message, /未认证/, '不能把已登录的用户误报成匿名')
+    assert.doesNotMatch(installer.progress.message, /gho_limited/, 'token 本体绝不能出现在任何文案里')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(configDir, { recursive: true, force: true })
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
   }
 })
 

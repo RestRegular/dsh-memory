@@ -484,6 +484,7 @@ export function resolveConfig(config                    = {})                 {
       spawnConfigured,
       installRoot,
       ...(v.autoInstall?.modelSources ? { installModelSources: v.autoInstall.modelSources } : {}),
+      installUseGhCliToken: v.autoInstall?.useGhCliToken ?? true,
       installModel: {
         file: selection.file,
         ...(selection.bytes !== undefined ? { bytes: selection.bytes } : {}),
@@ -1822,6 +1823,9 @@ export class LocalMemoryService                             {
       model: { file: model.file, ...(model.bytes !== undefined ? { bytes: model.bytes } : {}), ...(model.sources !== undefined ? { sources: model.sources } : {}) },
       ...(flavor === 'auto' ? {} : { flavor }),
       ...(this.cfg.vector.installModelSources && model.sources === undefined ? { modelSources: this.cfg.vector.installModelSources } : {}),
+      // 关掉自动复用 gh 登录态时，显式传 '' 让安装器跳过读盘（'' 在安装器里
+      // 就等于「强制匿名」，与 token: '' 的语义一致）。
+      ...(this.cfg.vector.installUseGhCliToken ? {} : { ghCliToken: '' }),
       onProgress: (progress) => {
         if (progress.phase === 'done') this.adoptInstalledBackend()
       },
