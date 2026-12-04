@@ -207,6 +207,14 @@ export interface MemoryLocalConfig {
       autoInstall?: {
         dir?: string
         /**
+         * Reuse the machine's `gh auth login` session when neither GITHUB_TOKEN
+         * nor GH_TOKEN is set. Anonymous GitHub API quota is 60/hour counted
+         * per egress IP (issue #5), while an authenticated call gets 5000/hour —
+         * most developers already have gh logged in, so this removes the manual
+         * step. Set false to force anonymous requests. Default: true.
+         */
+        useGhCliToken?: boolean
+        /**
          * Model download URLs tried in order. Defaults to hf-mirror →
          * ModelScope → huggingface.co: the official host is unreachable from
          * mainland China, and the first two serve the identical GGUF.
@@ -251,6 +259,10 @@ export interface ResolvedConfig {
     installRoot: string
     /** Model URLs the installer tries in order (undefined → built-in fallbacks). */
     installModelSources?: string[]
+    /**
+     * 复用本机 gh CLI 登录态（默认 true）。面板只读这个值做提示，不碰凭据本身。
+     */
+    installUseGhCliToken: boolean
     /** 一键安装用的模型(文件名 + 体积 + 源),由 preset / customModel 解析而来。 */
     installModel: { file: string; bytes?: number; sources?: string[] }
     /** 清单里的模型 id 与档位 id(自定义模型时为 'custom')。 */
@@ -484,6 +496,7 @@ export function resolveConfig(config: MemoryLocalConfig = {}): ResolvedConfig {
       spawnConfigured,
       installRoot,
       ...(v.autoInstall?.modelSources ? { installModelSources: v.autoInstall.modelSources } : {}),
+      installUseGhCliToken: v.autoInstall?.useGhCliToken ?? true,
       installModel: {
         file: selection.file,
         ...(selection.bytes !== undefined ? { bytes: selection.bytes } : {}),
@@ -1822,6 +1835,9 @@ export class LocalMemoryService implements MemoryServiceApi {
       model: { file: model.file, ...(model.bytes !== undefined ? { bytes: model.bytes } : {}), ...(model.sources !== undefined ? { sources: model.sources } : {}) },
       ...(flavor === 'auto' ? {} : { flavor }),
       ...(this.cfg.vector.installModelSources && model.sources === undefined ? { modelSources: this.cfg.vector.installModelSources } : {}),
+      // 关掉自动复用 gh 登录态时，显式传 '' 让安装器跳过读盘（'' 在安装器里
+      // 就等于「强制匿名」，与 token: '' 的语义一致）。
+      ...(this.cfg.vector.installUseGhCliToken ? {} : { ghCliToken: '' }),
       onProgress: (progress) => {
         if (progress.phase === 'done') this.adoptInstalledBackend()
       },
