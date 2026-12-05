@@ -17,12 +17,26 @@ export interface ScopeNameEntry {
   updatedAt: number
 }
 
+export interface ScopeNamesOptions {
+  /**
+   * 这个名字是否已经是某个**真实作用域键**（自定义作用域）。
+   *
+   * 别名与作用域键是两套命名空间，但解析时只有一个优先级（键优先）。当别名撞上
+   * 已有的自定义键时，别名的所有引用都会落到那个真实键上 —— 等于把整个作用域
+   * 静默劫持（0.55.0）。所以 claim 必须在落盘前拒绝这种名字，而不是等解析时
+   * 才发现"授权指向了另一个域"。
+   */
+  existingScopeKey?: (name: string) => string | undefined
+}
+
 export class ScopeNames {
   private readonly file: string
+  private readonly existingScopeKey: ((name: string) => string | undefined) | undefined
   private map: Record<string, ScopeNameEntry>
 
-  constructor(file: string) {
+  constructor(file: string, options: ScopeNamesOptions = {}) {
     this.file = file
+    this.existingScopeKey = options.existingScopeKey
     this.map = this.load()
   }
 
@@ -62,11 +76,25 @@ export class ScopeNames {
   /**
    * 给 scope 登记别名。同名同 scope → 幂等；不同 scope 同名 → SCOPE_NAME_TAKEN。
    * 名字规则复用自定义作用域名（小写折叠、1~64 码点、禁止路径分隔符等）。
+   *
+   * 0.55.0：名字若已经是另一个**真实作用域键**（自定义作用域 / 项目路径 / 会话 id），
+   * 同样报 SCOPE_NAME_TAKEN —— 别名只是显示与引用的便利，不能覆盖一个真实存在的域。
    */
   claim(scope: string, rawName: string, now = Date.now()): string {
     const normalized = normalizeScopeName(rawName)
     if (!normalized.ok) throw nameError('SCOPE_NAME_INVALID', normalized.message)
     const name = normalized.name
+    // 自己的别名可以等于自己的键（项目别名 = 路径本身这类写法已是幂等分支）：
+    // 只有"被别的真实域占着"才拒绝。
+    if (scope !== name) {
+      const existing = this.existingScopeKey?.(name)
+      if (existing !== undefined && existing !== scope) {
+        throw nameError(
+          'SCOPE_NAME_TAKEN',
+          `作用域名「${name}」已经是一个真实作用域（${existing}），别名不能占用它；换一个名字，或直接用该作用域的键`,
+        )
+      }
+    }
     const holder = this.scopeOf(name)
     if (holder !== undefined && holder !== scope) {
       throw nameError('SCOPE_NAME_TAKEN', `作用域名「${name}」已被 ${holder} 使用；换一个名字，或直接用路径作用域`)

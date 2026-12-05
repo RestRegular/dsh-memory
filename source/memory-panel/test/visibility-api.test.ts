@@ -476,6 +476,53 @@ test('面板 /bindings:单独保存工作区绑定,不动会话可见范围,也�
   }
 })
 
+test('面板 /bindings:别名与自定义作用域键同名时，绑定落到真实的自定义域（0.55.0）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-panel-bindings-alias-'))
+  const svc = makeService(dir)
+  const session = { id: 's1', header: { id: 's1', cwd: 'D:/w' } }
+  const agentLike = { session: { header: { id: 's1', cwd: 'D:/w' } } }
+  try {
+    // 真实存在的自定义域，与后来想给它设别名的项目域撞名。
+    await svc.save({ scope: 'dsh-plugin-dev', kind: 'fact', content: '自定义域正文' })
+    const projectKey = svc.resolveReadScopes(agentLike).find((scope) => scope.startsWith('project:'))!
+
+    // 别名被占用时必须明确失败，而不是静默把自定义域吞掉。
+    assert.throws(
+      () => svc.renameScope(projectKey, 'dsh-plugin-dev'),
+      (error: Error & { code?: string }) => error.code === 'SCOPE_NAME_TAKEN',
+    )
+
+    // 绑定走裸名，必须落到自定义域（而不是被任何别名劫持）。
+    const res = fakeRes()
+    await handleRequest(ctxWith(svc, session), ROUTE, post(`${ROUTE}/bindings`, {
+      session: 's1',
+      bindings: ['dsh-plugin-dev'],
+    }), res)
+    assert.equal(res.out.status, 200)
+    assert.deepEqual(res.out.body.value.bindings, ['dsh-plugin-dev'])
+    assert.deepEqual(svc.workspaceBindings(agentLike), ['dsh-plugin-dev'], '绑定就是自定义域本身的键')
+
+    // 目录里两个域各占一行，自定义域那行才有这次绑定的主体。
+    const list = fakeRes()
+    await handleRequest(ctxWith(svc, session), ROUTE, get(`${ROUTE}/visibility?session=s1`), list)
+    const rows = list.out.body.value.scopes
+    const custom = rows.find((row) => row.scope === 'dsh-plugin-dev')
+    const project = rows.find((row) => row.scope === projectKey)
+    assert.ok(custom, '自定义域出现在目录里')
+    assert.ok(project, '项目域也出现在目录里')
+    assert.equal(custom.bound, true, '绑定显示在自定义域那一行')
+    assert.equal(custom.defaultBound, false, '自定义域不是默认范围，靠绑定进来')
+    assert.equal(custom.bindable, true)
+    // 项目域是默认基础范围，天然 bound，但它是 defaultBound 而不是靠这条绑定。
+    assert.equal(project.defaultBound, true)
+    assert.equal(project.records, 0, '项目域的条数不再被自定义域的 1 条顶替')
+    assert.equal(custom.records, 1)
+  } finally {
+    svc.flushSync()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('面板 /update:编辑新建修正版,旧记录保留且指向关系正确', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-panel-update-'))
   const svc = makeService(dir)

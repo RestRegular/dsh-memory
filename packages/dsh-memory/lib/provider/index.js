@@ -207,6 +207,14 @@ function isInside(parent        , child        )          {
                      
                     
            
+                                                                                
+                                                                             
+                                                                                 
+                                                                                
+                                                                      
+           
+                               
+           
                                                                       
                                                                              
                                                                       
@@ -251,6 +259,10 @@ function isInside(parent        , child        )          {
                        
                                                                                     
                                   
+       
+                                                  
+       
+                                 
                                                               
                                                                       
                                               
@@ -962,7 +974,11 @@ export class LocalMemoryService                             {
   constructor(config                    = {}) {
     this.cfg = resolveConfig(config)
     this.inject = this.loadInjectSettings((config                        ).inject, (config                       ).hooks)
-    this.names = new ScopeNames(join(this.cfg.storeDir, 'scopes.json'))
+    this.names = new ScopeNames(join(this.cfg.storeDir, 'scopes.json'), {
+      // 别名不能占用一个真实存在的作用域键：自定义作用域的名字本身就是键，
+      // 被别名抢走后所有对该名字的引用都会落到别名目标上（0.55.0 的劫持 bug）。
+      existingScopeKey: (name) => this.realScopeKeyFor(name),
+    })
     this.meta = new ScopeMetaStore({ root: this.cfg.storeDir })
     this.visibility = new SessionVisibilityStore({ root: this.cfg.storeDir })
     this.bindings = new WorkspaceBindingsStore({ root: this.cfg.storeDir })
@@ -4742,7 +4758,30 @@ export class LocalMemoryService                             {
 
   /** 名字 → 作用域键：读路径允许直接用别名找作用域。 */
   scopeKeyForName(name        )                          {
+    // 0.55.0：真实作用域键优先于别名（与 canonicalScope 同一口径）。
+    const real = this.realScopeKeyFor(name)
+    if (real !== undefined) return real
     return this.names.scopeOf(name)                           
+  }
+
+  /**
+   * 这个字符串是否已经是一个**真实作用域键**（磁盘上有记录 / 有元数据 / 已加载）。
+   *
+   * 只认自定义作用域：`global` / `project:` / `session:` 有自己的前缀，构造上不可能
+   * 与自定义名（禁止 ':'）撞车。命中返回该键，否则 undefined。
+   *
+   * 别名解析与 claim 都用它来保证"真实域优先于别名"，两者是同一个判定。
+   */
+          realScopeKeyFor(name        )                          {
+    const bare = normalizeScopeKey(name)
+    if (bare === '') return undefined
+    if (bare === 'global' || bare.startsWith('project:') || bare.startsWith('session:')) return undefined
+    // 已加载 / 磁盘上有记录：peek 无副作用，找不到就是 undefined。
+    // store 在构造期最后才建好，而这个判定只在 claim / canonicalScope 的调用路径上
+    // 才执行，那时 store 一定已经就位。
+    if (this.store.peek(bare) !== undefined) return bare
+    if (this.meta.has(bare)) return bare
+    return undefined
   }
 
   /**
@@ -4764,8 +4803,14 @@ export class LocalMemoryService                             {
     // 0.26.0:展示形式 `custom:<名字>` 与裸名是同一个作用域。旧数据(grants / visibility /
     // bindings)里若留下过带前缀的键,读的时候自动折回真实键,不再出现"幽灵授权"。
     const bare = normalizeScopeKey(scope)
-    if (bare !== scope) return (this.names.scopeOf(bare)                           ) ?? (bare               )
-    return (this.names.scopeOf(scope)                           ) ?? scope
+    const aliased = this.names.scopeOf(bare)                           
+    // 0.55.0：**真实作用域键优先于别名**。名字同时是自定义作用域键和别名的历史数据
+    // （0.55.0 之前 claim 不拦）必须继续解析到那个真实的域 —— 否则该域的记录、授权、
+    // 绑定会整体"消失"到别名目标上。只在真的存在别名时才多花一次磁盘判定。
+    if (aliased !== undefined && aliased !== bare && this.realScopeKeyFor(bare) !== undefined) {
+      return bare               
+    }
+    return aliased ?? (bare               )
   }
 
   /**

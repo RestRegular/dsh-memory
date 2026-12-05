@@ -310,3 +310,60 @@ test('initial 标记可被 memory_get 读取，并在导出/导入后保留', as
     done()
   }
 })
+
+// ------------------------------------------------------- 0.55.0 别名 vs 真实作用域键
+
+test('别名不能占用已有的自定义作用域键（SCOPE_NAME_TAKEN）', async () => {
+  const { svc, done } = makeService()
+  try {
+    const a = agent()
+    // 先建一个自定义作用域 dsh-plugin-dev
+    await svc.save({
+      scope: 'dsh-plugin-dev', content: '自定义域的记录', kind: 'fact',
+      scopeDescription: '插件开发域', agent: a, visibilityApproved: true,
+    } as never)
+    svc.setProjectScope('project:D:/powerup')
+    const projectKey = svc.resolveReadScopes(a).find((scope) => scope.startsWith('project:'))!
+
+    // 项目作用域想抢同一个名字 → 拒绝，且不能落盘
+    assert.throws(
+      () => svc.renameScope(projectKey, 'dsh-plugin-dev'),
+      (error: Error & { code?: string }) => error.code === 'SCOPE_NAME_TAKEN',
+    )
+    assert.equal(svc.scopeName(projectKey), undefined, '失败的 claim 不留下别名')
+
+    // 自定义域仍然解析到它自己，记录还在
+    assert.equal(svc.scopeKeyForName('dsh-plugin-dev'), 'dsh-plugin-dev')
+    assert.equal(svc.listSync({ scopes: ['dsh-plugin-dev'] }).length, 1)
+  } finally {
+    done()
+  }
+})
+
+test('历史数据里别名与自定义键同名时，真实作用域键优先', async () => {
+  const { svc, done } = makeService()
+  const a = agent()
+  try {
+    await svc.save({
+      scope: 'notes', content: '自定义域的记录', kind: 'fact',
+      scopeDescription: '笔记域', agent: a, visibilityApproved: true,
+    } as never)
+    svc.setProjectScope('project:D:/proj')
+    const projectKey = svc.resolveReadScopes(a).find((scope) => scope.startsWith('project:'))!
+    await svc.save({ scope: projectKey, content: '项目域的记录', kind: 'fact' } as never)
+
+    // 模拟 0.55.0 之前的脏数据：直接往别名文件里塞一条撞名的别名
+    const svcAny = svc as unknown as { names: { map: Record<string, { name: string; updatedAt: number }>; persist(): void } }
+    svcAny.names.map[projectKey] = { name: 'notes', updatedAt: Date.now() }
+    svcAny.names.persist()
+
+    // 解析必须落在真实的自定义域上，而不是被别名劫持到项目域
+    assert.equal(svc.scopeKeyForName('notes'), 'notes')
+    assert.equal(svc.scopeName(projectKey), 'notes', '别名本身仍可读（只是不再参与解析）')
+    const records = svc.listSync({ scopes: ['notes'] })
+    assert.equal(records.length, 1)
+    assert.equal(records[0]!.content, '自定义域的记录')
+  } finally {
+    done()
+  }
+})
