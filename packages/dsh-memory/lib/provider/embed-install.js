@@ -36,8 +36,8 @@
  *   <root>/llama-server.log              ← 托管启动时追加的日志
  */
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
                                           
+import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { gunzipSync, inflateRawSync } from 'node:zlib'
                                                   
@@ -86,12 +86,13 @@ const GH_HOSTS_NAME = 'hosts.yml'
  * 进度文案里的额度来源。故意写成用户看得懂的中文短句，而不是内部枚举值 ——
  * 面板会把这行字直接显示出来。
  */
-const TOKEN_SOURCE_LABEL = {
+const TOKEN_SOURCE_LABEL                                                              = {
   explicit: '已用配置的 token，5000 次/小时',
   env: '已用环境变量里的 token，5000 次/小时',
   'gh-cli': '已复用本机 gh 登录态，5000 次/小时',
   anonymous: '未登录 GitHub，匿名 60 次/小时（按出口 IP 算）',
 }
+
 /**
  * 发行版列表的落盘缓存（放在 `<root>/llamacpp/` 里：这个目录本来就是安装器自己的，
  * 卸载时会一起清掉）。作用有两个：
@@ -199,9 +200,15 @@ export const MODEL_SIZE_BYTES = 437_778_496
                
      
                                                                      
+                                                    
                                  
      
                 
+     
+                                                   
+                                  
+     
+                     
  
 
 /** zip 中央目录里一条记录（只保留解压需要的字段）。 */
@@ -798,14 +805,14 @@ function parseGhHostsToken(raw        )                {
     // 顶层主机键：`github.com:` 或 `example.com:`
     const top = /^([^\s#][^:]*):\s*$/.exec(line)
     if (top !== null) {
-      host = top[1].trim()
+      host = top[1] .trim()
       continue
     }
     if (host !== 'github.com') continue
     // 值可能是裸的、也可能带引号；只取第一段非空内容。
     const match = /^\s+oauth_token:\s*(.+?)\s*$/.exec(line)
     if (match === null) continue
-    const value = match[1].replace(/^['"]|['"]$/g, '').trim()
+    const value = match[1] .replace(/^['"]|['"]$/g, '').trim()
     if (value !== '') return value
   }
   return null
@@ -1296,7 +1303,7 @@ export class VectorInstaller {
    * 这次安装的额度来源，只用于进度文案 —— **永远不含 token 本身**。
    * 值语义：'explicit' / 'env' / 'gh-cli' / 'anonymous'。
    */
-          tokenSource()                                                {
+          tokenSource()                                              {
     if (this.opts.token !== undefined) return this.opts.token.trim() === '' ? 'anonymous' : 'explicit'
     for (const name of TOKEN_ENV_VARS) {
       const value = process.env[name]?.trim()

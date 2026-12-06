@@ -121,10 +121,14 @@ window.__ModuleLoader__.load({
       '.memp .badge.expired{color:#C0563B;border-color:color-mix(in srgb,#C0563B 55%,transparent)}',
       '.memp .tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}',
       '.memp .tag{font-size:11px;line-height:1.7;padding:0 6px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2)}',
-      '.memp .meta{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--dsw-alias-label-secondary)}',
+      '.memp .meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px;font-size:12px;color:var(--dsw-alias-label-secondary)}',
       '.memp .meta-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;padding:1px 6px;border-radius:5px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);cursor:pointer;user-select:all}',
       '.memp .meta-id:hover{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}',
       '.memp .meta-done{color:var(--dsw-alias-brand-primary);font-size:11.5px}',
+      // 「修正自」那行:一修多时会有多个完整 id,按行宽自动折行,不许把面板撑出横向滚动。
+      '.memp .meta-ids{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}',
+      '.memp .meta-idwrap{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%}',
+      '.memp .meta-idwrap .meta-id{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.memp .footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:2px;margin-top:18px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1);font-size:12px;color:var(--dsw-alias-label-secondary);text-align:center}',
       '.memp .footer a{color:var(--dsw-alias-brand-primary);text-decoration:none}',
       '.memp .footer a:hover{text-decoration:underline}',
@@ -140,6 +144,10 @@ window.__ModuleLoader__.load({
       '.memp .editrow input[type=number]{width:64px;padding:4px 8px}',
       '.memp .err{color:var(--dsw-alias-label-danger, #e05555);font-size:12px}',
       '.memp .empty{color:var(--dsw-alias-label-secondary);font-size:12.5px;padding:16px 2px;text-align:center}',
+      // 分批渲染的尾巴：滚到这里就自动续上下一批，同时给一个可点的按钮（滚轮/键盘用户
+      // 不一定触发到底事件，尤其是卡片很高、一屏只放得下两三张的时候）。
+      '.memp .loadmore{display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 0 4px;color:var(--dsw-alias-label-secondary);font-size:12px}',
+      '.memp .loadmore button{padding:4px 14px;font-size:12px}',
       // 语义检索:搜索框旁的 toggle(轨道 + 圆点,沿用 .toggle 的宿主 token 配色,
       // 深浅色都由 --dsw-alias-switch-thumb / brand-primary / label-primary-foreground
       // 决定,不再写死颜色)+ 结果说明行 + 结果卡上的排序得分
@@ -668,7 +676,9 @@ window.__ModuleLoader__.load({
       // 0.25.8:z-index 80 → 900。浮窗 portal 到 body 后与宿主各层在根层叠上下文里比较:
       // 会话层的「回到底部」按钮是 z-index:8、宿主的下拉/菜单层是 100,而宿主自己的
       // 对话框 / 提示层是 1000 起 —— 取 900 保证压过会话里的所有浮动件，又不会盖住宿主弹窗。
-      '.mem-scope-pop{position:fixed;z-index:900;width:340px;max-height:min(520px,72vh);display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid color-mix(in srgb,var(--dsw-alias-border-l2,var(--dsw-alias-border-l1)) 60%,transparent);border-radius:14px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 78%,transparent);-webkit-backdrop-filter:blur(20px) saturate(1.35);backdrop-filter:blur(20px) saturate(1.35);box-shadow:0 10px 28px rgba(0,0,0,.18);color:var(--dsw-alias-label-primary);font-size:13px;overflow:hidden}',
+      // 0.57.0：宽 340 → 420、高上限 520 → 560。340px 下一行放不下「名称 + 条数 +
+      // 绑定/可读/可写 + AI 气泡」，作用域名被压到只剩几个字；加宽后这些能并排。
+      '.mem-scope-pop{position:fixed;z-index:900;width:420px;max-width:calc(100vw - 16px);max-height:min(560px,76vh);display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid color-mix(in srgb,var(--dsw-alias-border-l2,var(--dsw-alias-border-l1)) 60%,transparent);border-radius:14px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 78%,transparent);-webkit-backdrop-filter:blur(20px) saturate(1.35);backdrop-filter:blur(20px) saturate(1.35);box-shadow:0 10px 28px rgba(0,0,0,.18);color:var(--dsw-alias-label-primary);font-size:13px;overflow:hidden}',
       '@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.mem-scope-pop{background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1))}}',
       '.mem-scope-head{display:flex;align-items:center;gap:8px}',
       '.mem-scope-head h4{margin:0;font-size:13px;font-weight:600;line-height:1.4}',
@@ -688,7 +698,7 @@ window.__ModuleLoader__.load({
       '.mem-scope-search input[type=search]:focus{border-color:var(--dsw-alias-brand-primary)}',
       '.mem-scope-search .linkbtn{white-space:nowrap;padding:2px 3px;border:none;background:none;color:var(--dsw-alias-label-secondary);font-size:11px;cursor:pointer}',
       '.mem-scope-search .linkbtn:hover{color:var(--dsw-alias-brand-primary);border:none}',
-      '.mem-scope-list{display:flex;flex-direction:column;gap:3px;overflow:auto;min-height:0;max-height:min(220px,32vh);padding:2px 2px 2px 0;scrollbar-width:thin}',
+      '.mem-scope-list{display:flex;flex-direction:column;gap:3px;overflow:auto;min-height:0;max-height:min(260px,36vh);padding:2px 2px 2px 0;scrollbar-width:thin}',
       '.mem-scope-list::-webkit-scrollbar{width:8px}',
       '.mem-scope-list::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--dsw-alias-label-secondary) 35%,transparent);border-radius:999px;border:2px solid transparent;background-clip:padding-box}',
       '.mem-scope-item{display:flex;flex-direction:column;gap:4px;padding:5px 6px;border:1px solid transparent;border-radius:10px;cursor:pointer;user-select:none}',
@@ -3244,7 +3254,9 @@ window.__ModuleLoader__.load({
       )
       const [busy, setBusy] = React.useState(false)
       const [error, setError] = React.useState('')
-      const [copied, setCopied] = React.useState(false)
+      // 记的是"刚复制了哪个 id"而不是布尔:一张卡上现在有多个可复制的 id
+      // (自身 id + 每个「修正自」的完整 id),用布尔会让它们一起闪「已复制」。
+      const [copiedId, setCopiedId] = React.useState('')
 
       // 从审计页点 memory ID 跳过来时自动展开目标记录。
       // 记录列表可能很长，展开后还要把它滚进视口，否则用户看到的是列表顶部。
@@ -3260,13 +3272,19 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer)
       }, [focus])
 
-      const copyId = () => {
+      const copyId = (value) => {
+        const text = typeof value === 'string' && value !== '' ? value : rec.id
         try {
-          if (navigator?.clipboard?.writeText) void navigator.clipboard.writeText(rec.id)
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1200)
+          if (navigator?.clipboard?.writeText) void navigator.clipboard.writeText(text)
+          setCopiedId(text)
+          setTimeout(() => setCopiedId((prev) => (prev === text ? '' : prev)), 1200)
         } catch { /* 剪贴板不可用时忽略 */ }
       }
+      // supersedes 可能是单 id,也可能是数组(一条修正多条,0.41.0)。面板里两种都按
+      // 「一组完整 id」渲染 —— 旧实现只 slice(0,8) 展示前缀,复制不了,Agent 要用
+      // 完整 id 时只能去别处捞。
+      const supersedesIds = (Array.isArray(rec.supersedes) ? rec.supersedes : [rec.supersedes])
+        .filter((id) => typeof id === 'string' && id !== '')
 
       // editing implies expanded: the editor replaces the body
       const open = expanded || editing
@@ -3326,12 +3344,17 @@ window.__ModuleLoader__.load({
                 title: '检索得分 = 向量/词法命中 × 重要度 × 时效 × 访问次数；只用于结果排序，可能大于 1',
               }, `得分 ${Number(score).toFixed(2)}`)
             : null,
-          rec.supersedes
+          supersedesIds.length > 0
             ? h('span', {
                 className: 'badge corrected',
-                // 0.42.0：完整 supersedes id 只供 Agent 调工具,面板一律只给短前缀。
-                title: '修正版：它覆盖了旧记录（旧记录仍可检索，只是排序降权）',
-              }, `修正自 ${rec.supersedes.slice(0, 8)}`)
+                // 徽标仍然只给短前缀(列表要能扫读);完整 id 在展开后的 id 行下面,
+                // 点一下就能复制 —— Agent 调工具要的就是完整 36 位。
+                title: supersedesIds.length > 1
+                  ? `修正版：它一次覆盖了 ${supersedesIds.length} 条旧记录（展开后可见完整 id 并可复制）`
+                  : '修正版：它覆盖了旧记录（展开后可见完整 id 并可复制）',
+              }, supersedesIds.length > 1
+                ? `修正自 ${supersedesIds[0].slice(0, 8)} 等 ${supersedesIds.length} 条`
+                : `修正自 ${supersedesIds[0].slice(0, 8)}`)
             : null,
           rec.supersededBy
             ? h('span', {
@@ -3406,9 +3429,26 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'content' }, rec.content),
                     h('div', { className: 'meta' },
                       h('span', { className: 'meta-label' }, 'id'),
-                      h('code', { className: 'meta-id', title: '点击复制完整 id', onClick: copyId }, rec.id),
-                      copied ? h('span', { className: 'meta-done' }, '已复制') : null,
+                      h('code', { className: 'meta-id', title: '点击复制完整 id', onClick: () => copyId(rec.id) }, rec.id),
+                      copiedId === rec.id ? h('span', { className: 'meta-done' }, '已复制') : null,
                     ),
+                    // 「修正自」的完整 id:一条修正多条时逐个列出,每个都能点着复制。
+                    // 放在自身 id 下面而不是头行,是因为头行要能扫读(短前缀就够)。
+                    supersedesIds.length > 0
+                      ? h('div', { className: 'meta' },
+                          h('span', { className: 'meta-label' }, '修正自'),
+                          h('span', { className: 'meta-ids' },
+                            supersedesIds.map((id) => h('span', { className: 'meta-idwrap', key: id },
+                              h('code', {
+                                className: 'meta-id',
+                                title: '点击复制这条被修正的旧记录完整 id',
+                                onClick: () => copyId(id),
+                              }, id),
+                              copiedId === id ? h('span', { className: 'meta-done' }, '已复制') : null,
+                            )),
+                          ),
+                        )
+                      : null,
                     rec.tags && rec.tags.length > 0
                       ? h('div', { className: 'tags' }, rec.tags.map((tag) => h('span', { className: 'tag', key: tag }, tag)))
                       : null,
@@ -6832,6 +6872,88 @@ window.__ModuleLoader__.load({
     const PENDING_POLL_LIMIT = 300
 
     /**
+     * 记录列表的分批渲染（0.57.0）。
+     *
+     * 一次只挂 N 张卡，滚到接近底部再挂下一批。一个几百上千条记忆的库，打开面板
+     * 就把每一张卡（可点 id、类型/作用域气泡、预览文本）全挂上去，首屏会明显卡顿；
+     * 而用户第一屏只看得到十几张。
+     *
+     * 这不是分页请求：数据仍然一次取回（「记忆图」要用全量做布局、统计要按全量算），
+     * 省的是 **DOM 与渲染**，也就是「一打开就卡」的真正来源。
+     */
+    const RECORD_PAGE_SIZE = 30
+    /** 距底部多少像素算「快到底了」：留出接近一屏的余量，滚起来感觉不到停顿。 */
+    const RECORD_LOAD_GAP = 320
+
+    /**
+     * 滚动容器是否已经接近底部（纯函数，测试直接核对口径）。
+     *
+     * 用「剩余可滚高度 ≤ gap」而不是「滚动百分比」：卡片高度差异很大（展开一条就
+     * 是几百像素），按百分比算会在长卡片上提前/滞后一大截。
+     */
+    function recordWindowNearBottom(scrollHeight, scrollTop, clientHeight, gap = RECORD_LOAD_GAP) {
+      const remaining = Number(scrollHeight) - Number(scrollTop) - Number(clientHeight)
+      if (!Number.isFinite(remaining)) return false
+      return remaining <= (Number(gap) > 0 ? Number(gap) : RECORD_LOAD_GAP)
+    }
+
+    /**
+     * 分批渲染的窗口状态。
+     *
+     * `resetKey` 变了（换作用域 / 换搜索词 / 换筛选）就回到第一批 —— 用**派生**状态
+     * 而不是在 effect 里 setState：effect 里重置会让每一轮提交把用户已经滚出来的
+     * 批次又收回去。
+     *
+     * `ensureIndex` 用于从审计 / 审批浮层跳过来的焦点记录：目标在第 300 条时，
+     * 窗口必须直接铺到那一条，否则卡片根本不存在、展开与滚动都无从谈起。
+     */
+    function useRecordWindow(items, resetKey = '', options = {}) {
+      const list = Array.isArray(items) ? items : []
+      const total = list.length
+      const size = Number(options.pageSize) > 0 ? Math.floor(Number(options.pageSize)) : RECORD_PAGE_SIZE
+      const ensure = Number(options.ensureIndex) >= 0 ? Math.floor(Number(options.ensureIndex)) + 1 : 0
+      const [state, setState] = React.useState({ key: resetKey, count: size })
+      const count = Math.max(state.key === resetKey ? state.count : size, ensure)
+      const visible = total > count ? list.slice(0, count) : list
+      const remaining = Math.max(0, total - count)
+      const scrollRef = React.useRef(null)
+
+      const grow = () => setState((prev) => {
+        const base = prev.key === resetKey ? prev.count : size
+        if (base >= total) return prev
+        return { key: resetKey, count: Math.min(total, base + size) }
+      })
+
+      React.useEffect(() => {
+        const node = scrollRef.current
+        if (remaining === 0) return undefined
+        if (node === null || node === undefined || typeof node.addEventListener !== 'function') return undefined
+        const onScroll = () => {
+          if (recordWindowNearBottom(node.scrollHeight, node.scrollTop, node.clientHeight)) grow()
+        }
+        node.addEventListener('scroll', onScroll)
+        return () => {
+          try { node.removeEventListener('scroll', onScroll) } catch { /* 卸载时节点可能已不可用 */ }
+        }
+      }, [remaining, total, resetKey, size])
+
+      return {
+        visible,
+        total,
+        shown: Math.min(total, count),
+        remaining,
+        loadMore: grow,
+        scrollRef,
+      }
+    }
+
+    /**
+     * 「记忆权限」浮窗的宽度。CSS 里的 `.mem-scope-pop{width}` 必须与它一致 ——
+     * 定位是按右边缘算 left 的，两边数字不同就会差出半个面板。测试同时校验两者。
+     */
+    const VISIBILITY_POP_WIDTH = 420
+
+    /**
      * 0.42.0：更新卡片。数据源是随包 CHANGELOG.md（服务端 /changelog 解析），
      * 展示各版本的「更新内容 / 修复 / 完成事项」。默认展开最新版，历史按需展开，
      * 让用户一眼看到最新版包含什么，又不必淹没在几十个历史条目里。
@@ -7533,6 +7655,20 @@ window.__ModuleLoader__.load({
         ? [focusRecordData, ...supersededRecords]
         : supersededRecords
 
+      // 分批渲染：一次只挂 RECORD_PAGE_SIZE 张卡，滚到接近底部再续。数据仍然是全量
+      // （下面的统计与「记忆图」都按全量算），省的是 DOM 与渲染开销。
+      //
+      // 重置键把「会让列表内容变一套」的东西都算进去：搜索词、作用域、语义模式、
+      // 修正筛选、归档开关、子标签页。任一变化都从第一批重新开始 —— 否则切到另一个
+      // 作用域时会继承上一个作用域滚出来的 300 条窗口。
+      const recordWindow = useRecordWindow(displayRecords, [
+        q.trim(), scopeFilter, semantic ? '1' : '0', supersededFilter, showArchived ? '1' : '0', dataView,
+      ].join('\u0000'), {
+        // 从审计 / 审批浮层跳过来的记录可能排在几百条之后：窗口必须直接铺到它，
+        // 否则卡片不存在，focus 的自动展开与滚动都落空。
+        ensureIndex: focusRecord === null ? -1 : displayRecords.findIndex((rec) => rec.id === focusRecord),
+      })
+
       // 0.44.0：当前筛选的展示统计（与左侧既有统计并排，包在同一个圆角框里）。
       // 数据口径全部来自已经筛好的 records / displayRecords —— 所见即所得。
       const filteredStats = (() => {
@@ -7572,12 +7708,22 @@ window.__ModuleLoader__.load({
       )
       const statsPanel = h('div', { className: 'stats-panel' }, statsCard, filteredStatsCard)
 
+      // 列表尾巴：还剩多少条、以及一个兜底的「加载更多」按钮。
+      const loadMoreNode = recordWindow.remaining > 0
+        ? h('div', { className: 'loadmore' },
+            h('span', null, `已显示 ${recordWindow.shown} / ${recordWindow.total} 条`),
+            h('button', { type: 'button', onClick: recordWindow.loadMore }, `加载更多（还有 ${recordWindow.remaining} 条）`),
+          )
+        : null
       const listBody = !loading && !error && displayRecords.length === 0
         ? h('div', { className: 'empty' },
             emptyText,
             searchInfo ? h('div', { className: 'muted' }, '换个说法试试；刚写入的记录可能还没嵌入向量。') : null)
-        : h('div', { className: 'list' },
-            displayRecords.map((rec) => h(RecordCard, { key: rec.id, rec, score: rec.score, focus: focusRecord === rec.id, vectorOn: configured && vectorEnabled, labels: labels, onSaved: () => { setPendingTick(0); load() }, onDeleted: () => { setPendingTick(0); load() } })))
+        : h('div', null,
+            h('div', { className: 'list' },
+              recordWindow.visible.map((rec) => h(RecordCard, { key: rec.id, rec, score: rec.score, focus: focusRecord === rec.id, vectorOn: configured && vectorEnabled, labels: labels, onSaved: () => { setPendingTick(0); load() }, onDeleted: () => { setPendingTick(0); load() } }))),
+            loadMoreNode,
+          )
 
       // 服务页底部:一句号召 + 两个外链(Star / issue)。放在内容最后,不打扰上面的状态卡。
       const footer = h('div', { className: 'footer' },
@@ -7752,6 +7898,8 @@ window.__ModuleLoader__.load({
         error ? h('div', { className: 'err' }, error) : null,
         h('div', {
           className: 'scroll' + ((dataView === 'scopes' ? scopeRows.length > 0 : records.length > 0) || loading ? '' : ' is-empty'),
+          // 分批渲染的滚动容器：滚到离底部 RECORD_LOAD_GAP 以内就自动续下一批。
+          ref: recordWindow.scrollRef,
         }, dataView === 'scopes' ? scopeListBody : listBody),
       )
       // 记忆树是自己的过滤维度(客户端即时筛选),进来时先拉一份不带服务端筛选的全量记录,
@@ -7870,6 +8018,10 @@ window.__ModuleLoader__.load({
         .filter((s) => s && typeof s.scope === 'string')
         .sort((a, b) => (Number(b.records) || 0) - (Number(a.records) || 0) || a.scope.localeCompare(b.scope))
 
+      // 会话面板同样分批渲染：会话可见域里几百条时，一次挂满会明显卡顿。
+      // 重置键只跟"数据换了没"有关：会话变了或屏蔽开关翻了都从头开始。
+      const recordWindow = useRecordWindow(records, `${sessionId}\u0000${showBlocked ? '1' : '0'}`)
+
       return h('div', { className: 'mem-recs' },
         h('div', { className: 'mem-recs-toolbar' },
           h('span', { className: 'muted' },
@@ -7898,19 +8050,30 @@ window.__ModuleLoader__.load({
             )
           : null,
         error ? h('div', { className: 'err' }, error) : null,
-        h('div', { className: 'mem-recs-scroll' + (records.length > 0 || loading ? '' : ' is-empty') },
+        h('div', {
+          className: 'mem-recs-scroll' + (records.length > 0 || loading ? '' : ' is-empty'),
+          ref: recordWindow.scrollRef,
+        },
           records.length === 0 && !loading
             ? h('div', { className: 'empty' }, error === '' ? '这个会话的可见域里还没有记忆' : '加载失败')
-            : h('div', { className: 'list' },
-                records.map((rec) => h(RecordCard, {
-                  key: rec.id,
-                  rec,
-                  labels,
-                  vectorOn: false,
-                  onSaved: () => load(),
-                  onDeleted: () => load(),
-                  onUnblock: unblock,
-                }))),
+            : h('div', null,
+                h('div', { className: 'list' },
+                  recordWindow.visible.map((rec) => h(RecordCard, {
+                    key: rec.id,
+                    rec,
+                    labels,
+                    vectorOn: false,
+                    onSaved: () => load(),
+                    onDeleted: () => load(),
+                    onUnblock: unblock,
+                  }))),
+                recordWindow.remaining > 0
+                  ? h('div', { className: 'loadmore' },
+                      h('span', null, `已显示 ${recordWindow.shown} / ${recordWindow.total} 条`),
+                      h('button', { type: 'button', onClick: recordWindow.loadMore }, `加载更多（还有 ${recordWindow.remaining} 条）`),
+                    )
+                  : null,
+              ),
         ),
       )
     }
@@ -8836,7 +8999,8 @@ window.__ModuleLoader__.load({
           const rect = event && event.currentTarget && event.currentTarget.getBoundingClientRect
             ? event.currentTarget.getBoundingClientRect()
             : null
-          if (rect) nextAnchor = { left: rect.left, top: rect.top }
+          // 记 right：浮窗按**右边缘**对齐按钮右边缘（见下面 popStyle）。
+          if (rect) nextAnchor = { left: rect.left, right: rect.right, top: rect.top }
         } catch { nextAnchor = null }
         setAnchor(nextAnchor)
         setSearch('')
@@ -9120,14 +9284,19 @@ window.__ModuleLoader__.load({
       }
       let popStyle = {}
       if (anchor) {
-        const width = 340
+        const width = VISIBILITY_POP_WIDTH
         const margin = 8
         const viewportW = (typeof window !== 'undefined' && Number(window.innerWidth)) || 1024
         const viewportH = (typeof window !== 'undefined' && Number(window.innerHeight)) || 768
-        popStyle = {
-          left: Math.min(Math.max(margin, anchor.left), Math.max(margin, viewportW - width - margin)),
-          bottom: Math.max(margin, viewportH - anchor.top + 8),
-        }
+        // 向右上展开：浮窗**右边缘**贴按钮右边缘，于是整个面板向左铺开。
+        // 按钮挂在输入框右侧，往左展开才不会一打开就越过视口右缘（旧实现是左边缘
+        // 对齐按钮左边缘，面板整个往右长，靠右的按钮一开就溢出被夹回来）。
+        const rightEdge = Number.isFinite(anchor.right) ? anchor.right : anchor.left + width
+        const left = Math.min(
+          Math.max(margin, rightEdge - width),
+          Math.max(margin, viewportW - width - margin),
+        )
+        popStyle = { left, bottom: Math.max(margin, viewportH - anchor.top + 8) }
       }
 
       const levelMeta = [
@@ -10314,6 +10483,12 @@ window.__ModuleLoader__.load({
       scopeLabel: scopeLabel,
       KIND_META: KIND_META,
       CSS: CSS,
+      // 记录列表的分批渲染参数：测试核对「首屏只挂一批、滚到底再续」的口径
+      RECORD_PAGE_SIZE: RECORD_PAGE_SIZE,
+      RECORD_LOAD_GAP: RECORD_LOAD_GAP,
+      recordWindowNearBottom: recordWindowNearBottom,
+      VISIBILITY_POP_WIDTH: VISIBILITY_POP_WIDTH,
+      useRecordWindow: useRecordWindow,
       shouldPollInstall: shouldPollInstall,
       // 图标一致性护栏:测试会核对两条渲染路径都是同一份 16px 单色线稿
       NavLineIcon: NavLineIcon,

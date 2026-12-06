@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Render smoke test for the memory panel client bundle.
  *
  * The panel is hand-written plain JS served through the host's ModuleLoader, so
@@ -3289,8 +3289,8 @@ test('记忆范围浮窗:深色模式用 business-primary + 前景色,列表高�
   const css = (exports.__test as { CSS: string }).CSS
   assert.match(css, /\.mem-scope-check\.on \.box\{[^}]*state-business-primary[^}]*label-primary-foreground/, '选中勾选框用主题业务色 + 可翻转前景色')
   assert.match(css, /\.mem-scope-save\{[^}]*state-business-primary[^}]*label-primary-foreground/, '保存按钮不再用近白色的 brand-primary 填充')
-  assert.match(css, /\.mem-scope-list\{[^}]*max-height:min\(220px,32vh\)/, '滚动列表高度收紧')
-  assert.match(css, /\.mem-scope-pop\{[^}]*max-height:min\(520px,72vh\)/, '浮窗整体高度收紧')
+  assert.match(css, /\.mem-scope-list\{[^}]*max-height:min\(260px,36vh\)/, '滚动列表高度收紧')
+  assert.match(css, /\.mem-scope-pop\{[^}]*max-height:min\(560px,76vh\)/, '浮窗整体高度收紧')
   // 0.25.8：浮窗 portal 到 body，层级要压过会话里的「回到底部」圆钮（z-index:8），
   // 又不能盖住宿主自己的对话框 / 提示层（1000 起）。
   assert.match(css, /\.mem-scope-pop\{[^}]*position:fixed[^}]*z-index:900/, '浮窗层级在会话浮动件之上、宿主弹窗之下')
@@ -4575,4 +4575,178 @@ test('0.41.0 startOrganizeSession：create → openSession → prompt 发送开�
   assert.equal(parts[0]!.type, 'text')
   assert.ok(parts[0]!.text.includes('整理当前工作区的记忆'), '首条消息是整理提示词')
   assert.equal(sent[0]![1], 'queue')
+})
+
+test('记录卡:展开后「修正自」的完整 id 列在自身 id 下面,点一下就复制(一修多也逐个列)', async () => {
+  const { exports, hooks } = await loadBundle()
+  hooks.resetAll()
+  const RecordCard = (exports.__test as { RecordCard: (p: Record<string, unknown>) => unknown }).RecordCard
+
+  const written: string[] = []
+  const globals = globalThis as Record<string, unknown>
+  // Node 24 的 globalThis.navigator 是只读 getter,只能重定义而不能赋值。
+  Object.defineProperty(globals, 'navigator', {
+    value: { clipboard: { writeText: async (text: string) => { written.push(text) } } },
+    configurable: true,
+    writable: true,
+  })
+
+  const oldId = 'aaaaaaaa-1111-4111-8111-111111111111'
+  const old2Id = 'bbbbbbbb-2222-4222-8222-222222222222'
+  const rec = makeRecord({ supersedes: [oldId, old2Id] })
+  let tree: RenderNode | null = null
+  const element = () => hooks.React.createElement(RecordCard, { rec, onSaved: () => {}, onDeleted: () => {} })
+  hooks.setRerender(() => { tree = render(element(), hooks) })
+  tree = render(element(), hooks)
+
+  // 折叠时头行只给短前缀,完整 id 不该出现在列表里(否则一屏几十张卡全是 uuid)
+  assert.ok(textOf(tree).includes('修正自 aaaaaaaa'), '头行徽标给短前缀')
+  assert.ok(!textOf(tree).includes(oldId), '折叠时不渲染完整 id')
+
+  const head = collect(tree).find((n) => String(n.props?.className ?? '') === 'rec-head')
+  ;(head!.props!.onClick as () => void)()
+  const text = textOf(tree)
+  assert.ok(text.includes(rec.id), '自身 id 在展开区')
+  assert.ok(text.includes(oldId) && text.includes(old2Id), '两条被修正的旧记录完整 id 都列出来')
+
+  // 完整 id 是 meta-id 代码块,点一下复制的是它自己(不是记录自身 id)
+  const ids = collect(tree)
+    .filter((n) => n.tag === 'code' && String(n.props?.className ?? '') === 'meta-id')
+    .map((n) => textOf(n))
+  assert.deepEqual(ids, [rec.id, oldId, old2Id], '顺序:自身 id 在前,修正自的 id 在后')
+  const target = collect(tree).find((n) => n.tag === 'code' && textOf(n) === old2Id)
+  ;(target!.props!.onClick as () => void)()
+  await Promise.resolve()
+  assert.deepEqual(written, [old2Id], '点哪条就复制哪条')
+
+  // 单条 supersedes(字符串)也照样列一行完整 id
+  hooks.resetAll()
+  Object.defineProperty(globals, 'navigator', {
+    value: { clipboard: { writeText: async (text: string) => { written.push(text) } } },
+    configurable: true,
+    writable: true,
+  })
+  const single = makeRecord({ supersedes: oldId })
+  let singleTree: RenderNode | null = render(hooks.React.createElement(RecordCard, { rec: single, onSaved: () => {}, onDeleted: () => {} }), hooks)
+  hooks.setRerender(() => { singleTree = render(hooks.React.createElement(RecordCard, { rec: single, onSaved: () => {}, onDeleted: () => {} }), hooks) })
+  ;(collect(singleTree).find((n) => String(n.props?.className ?? '') === 'rec-head')!.props!.onClick as () => void)()
+  assert.ok(textOf(singleTree).includes(oldId), '单条 supersedes 的完整 id 也可见')
+  hooks.resetAll()
+})
+
+test('记录页:分批渲染,首屏只挂一批,滚到接近底部才续下一批(0.57.0)', async () => {
+  const { exports, hooks } = await loadBundle()
+  hooks.resetAll()
+  const api = exports.__test as {
+    RECORD_PAGE_SIZE: number
+    RECORD_LOAD_GAP: number
+    recordWindowNearBottom: (h: number, t: number, c: number, gap?: number) => boolean
+  }
+  const size = api.RECORD_PAGE_SIZE
+  assert.ok(size > 0 && size < 100, `每批条数要克制(实际 ${size})`)
+
+  // 造 size*3 条记录:一次全挂会明显卡,分批后首屏只有 size 张卡
+  const total = size * 3
+  const records = Array.from({ length: total }, (_, i) => makeRecord({
+    id: `rec-${String(i).padStart(3, '0')}`,
+    content: `第 ${i} 条记忆的内容`,
+    updatedAt: total - i,
+  }))
+  const tree = await mountPanel(hooks, {
+    scopes: [{ scope: 'project:C:/demo', records: total, pendingEmbeds: 0 }],
+    embedServer: null,
+  }, undefined, 'data', records)
+
+  const cards = () => collect(tree()).filter((n) => String(n.props?.className ?? '').split(/\s+/).includes('rec'))
+  assert.equal(cards().length, size, `首屏只渲染一批(实际 ${cards().length})`)
+  const text = textOf(tree())
+  assert.ok(text.includes(`已显示 ${size} / ${total} 条`), '尾巴说明已显示多少')
+  assert.ok(text.includes('加载更多'), '尾巴给一个可点的续批按钮')
+
+  // 续批的判据是纯函数:离底部 RECORD_LOAD_GAP 以内才续
+  const gap = api.RECORD_LOAD_GAP
+  assert.equal(api.recordWindowNearBottom(3000, 100, 600, gap), false, '刚打开时离底部很远,不续')
+  assert.equal(api.recordWindowNearBottom(3000, 3000 - 600 - gap, 600, gap), true, '剩余可滚高度正好等于 gap 时续')
+  assert.equal(api.recordWindowNearBottom(3000, 3000 - 600 - gap - 1, 600, gap), false, '差 1px 就不续')
+  assert.equal(api.recordWindowNearBottom(600, 0, 600, gap), true, '内容不足一屏也算到底(没有滚动条)')
+  assert.equal(api.recordWindowNearBottom(Number.NaN, 0, 600, gap), false, '拿不到尺寸时不动')
+
+  // 滚动容器上挂了 ref:自动续批靠直接监听该节点(不是 React 的 onScroll)
+  const scroller = collect(tree()).find((n) => String(n.props?.className ?? '').split(/\s+/).includes('scroll'))
+  assert.ok(scroller, '列表在 .scroll 里')
+  assert.ok(scroller!.props?.ref !== undefined, '滚动容器挂了 ref')
+  assert.equal(scroller!.props?.onScroll, undefined, '不用 React 的 onScroll')
+
+  // 点尾巴的按钮也续一批(滚轮/键盘用户不一定触发到底)
+  const more = collect(tree()).find((n) => n.tag === 'button' && textOf(n).includes('加载更多'))
+  assert.ok(more, '尾巴有「加载更多」按钮')
+  ;(more!.props!.onClick as () => void)()
+  await Promise.resolve()
+  assert.equal(cards().length, size * 2, `点一次多挂一批(实际 ${cards().length})`)
+  assert.ok(textOf(tree()).includes(`已显示 ${size * 2} / ${total} 条`), '已显示数量跟着涨')
+  hooks.resetAll()
+})
+
+test('记忆权限浮窗:加宽,并且右边缘与按钮右边缘对齐(向左展开)', async () => {
+  const { exports, hooks } = await loadBundle()
+  hooks.resetAll()
+  const { CSS, VISIBILITY_POP_WIDTH } = exports.__test as { CSS: string; VISIBILITY_POP_WIDTH: number }
+  assert.equal(VISIBILITY_POP_WIDTH, 420, '浮窗宽度常量')
+  // CSS 的 width 必须与定位用的常量一致,否则 left 会算错半个面板
+  assert.match(CSS, new RegExp(`\\.mem-scope-pop\\{[^}]*width:${VISIBILITY_POP_WIDTH}px`), 'CSS 宽度与常量同源')
+  assert.match(CSS, /\.mem-scope-pop\{[^}]*max-width:calc\(100vw - 16px\)/, '窄视口下不许溢出')
+
+  const Button = (exports.__test as { MemoryVisibilityButton: (p: Record<string, unknown>) => unknown }).MemoryVisibilityButton
+  const payload = {
+    sessionId: 's1',
+    override: null,
+    effective: { level: 'normal', scopes: [{ scope: 'session:s1' }] },
+    source: 'default',
+    inherited: false,
+    defaults: ['session:s1'],
+    defaultScopes: ['session:s1'],
+    bindings: [],
+    scopes: [{ scope: 'session:s1', label: 'session:当前会话', records: 1 }],
+  }
+  const savedFetch = (globalThis as Record<string, unknown>).fetch
+  ;(globalThis as Record<string, unknown>).fetch = async (url: string) => {
+    if (url.startsWith('/memory/api/grants?')) {
+      return { status: 200, json: async () => ({ ok: true, value: { sessionId: 's1', grants: [] } }) }
+    }
+    return { status: 200, json: async () => ({ ok: true, value: payload }) }
+  }
+  try {
+    let current: RenderNode | null = null
+    const element = () => hooks.React.createElement(Button, { sessionId: 's1' })
+    hooks.setRerender(() => { current = render(element(), hooks) })
+    current = render(element(), hooks)
+    hooks.runEffects()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    // 按钮在输入框右侧:right = 1200,视口 1400 宽。旧实现 left 对齐按钮左边缘,
+    // 面板整个往右长 → 溢出被夹回来;新实现右边缘对齐,面板向左铺开。
+    const button = collect(current).find((n) => n.tag === 'button' && String(n.props?.className ?? '').includes('mem-scope-btn'))
+    // 视口也一起钉住:左边缘的夹取按 innerWidth 算,不钉住就会按机器真实宽度漂。
+    const globals = globalThis as Record<string, unknown>
+    Object.defineProperty(globals, 'window', {
+      value: Object.assign({}, globals.window as object, { innerWidth: 1400, innerHeight: 900 }),
+      configurable: true,
+      writable: true,
+    })
+    ;(button!.props!.onClick as (event: unknown) => void)({
+      currentTarget: { getBoundingClientRect: () => ({ left: 1120, right: 1200, top: 700 }) },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    hooks.runEffects()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    const pop = collect(current).find((n) => String(n.props?.className) === 'mem-scope-pop')
+    assert.ok(pop, '浮窗已渲染')
+    const style = pop!.props?.style as { left: number; bottom: number }
+    assert.equal(style.left + VISIBILITY_POP_WIDTH, 1200, '右边缘与按钮右边缘对齐')
+    assert.ok(style.bottom > 0, '仍然向上展开(贴按钮上方)')
+  } finally {
+    ;(globalThis as Record<string, unknown>).fetch = savedFetch
+  }
+  hooks.resetAll()
 })
