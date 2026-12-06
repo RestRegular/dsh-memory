@@ -1673,6 +1673,100 @@ test('侧栏图标是单色线稿:16 网格、1.3 描边、currentColor,不带�
   }
 })
 
+test('设置侧栏图标覆盖:宿主给的是 span 时不能把它的 svg 挖掉(0.56.0)', async () => {
+  // 回归点:宿主 0.2.3 把 `settings.section.icon` 渲染成
+  // `<span class="…_navIcon"><span data-slot="settings.section.icon">…<svg/></span></span>`,
+  // 而 `[class*="_navIcon"]` 选中的是外层那个 **span**。旧实现直接对它
+  // `setAttribute('viewBox') + replaceChildren(rect, path)` —— 宿主那颗 svg 被删掉,
+  // rect/path 裸挂在 span 下不渲染,设置侧栏那一行就成了 0×0 的空格子。
+  const { exports } = await loadBundle()
+  const { paintNavIcon } = exports.__test as { paintNavIcon: (host: unknown) => void }
+
+  type FakeEl = {
+    tagName: string
+    attrs: Map<string, string>
+    children: FakeEl[]
+    setAttribute: (name: string, value: string) => void
+    getAttribute: (name: string) => string | null
+    appendChild: (child: FakeEl) => FakeEl
+    replaceChildren: (...children: FakeEl[]) => void
+    querySelector: (selector: string) => FakeEl | null
+    find: (tag: string) => FakeEl | null
+  }
+  const el = (tagName: string): FakeEl => {
+    const node: FakeEl = {
+      tagName,
+      attrs: new Map<string, string>(),
+      children: [],
+      setAttribute(name, value) { node.attrs.set(name, String(value)) },
+      getAttribute(name) { return node.attrs.has(name) ? node.attrs.get(name)! : null },
+      appendChild(child) { node.children.push(child); return child },
+      replaceChildren(...children) { node.children = children },
+      querySelector(selector) { return node.find(selector.replace(/^\[data-dsh-memory-logo.*$/, 'data-dsh-memory-logo')) },
+      find(tag) {
+        for (const child of node.children) {
+          if (child.tagName.toLowerCase() === tag.toLowerCase()) return child
+          const hit = child.find(tag)
+          if (hit !== null) return hit
+        }
+        return null
+      },
+    }
+    return node
+  }
+  const globals = globalThis as Record<string, unknown>
+  const saved = { document: globals.document }
+  globals.document = { createElementNS: (_ns: string, tag: string) => el(tag) }
+  try {
+    // 宿主形态:外层 navIcon span → 槽位 span → svg(带 <use>)
+    const hostSvg = el('svg')
+    hostSvg.setAttribute('width', '16')
+    hostSvg.setAttribute('height', '16')
+    hostSvg.setAttribute('data-icon', 'dsw-icon-settings-outline-medium')
+    hostSvg.appendChild(el('use'))
+    const slotSpan = el('span')
+    slotSpan.setAttribute('data-slot', 'settings.section.icon')
+    slotSpan.appendChild(hostSvg)
+    const navIcon = el('span')
+    navIcon.appendChild(slotSpan)
+
+    paintNavIcon(navIcon)
+
+    const painted = navIcon.find('svg')
+    assert.ok(painted, '宿主那颗 svg 必须还在(不能被 replaceChildren 挖掉)')
+    assert.equal(painted!.getAttribute('viewBox'), '0 0 16 16', 'viewBox 写在 svg 上,不是 span 上')
+    assert.equal(painted!.getAttribute('fill'), 'none')
+    assert.equal(navIcon.getAttribute('viewBox'), null, 'span 上不该出现 viewBox')
+    const shapes = painted!.children
+    assert.equal(shapes.length, 2, 'svg 里换成瓦片轮廓 + 年轮螺旋两条图形')
+    assert.equal(shapes[0]!.tagName, 'rect')
+    assert.equal(shapes[1]!.tagName, 'path')
+    assert.equal(shapes[1]!.getAttribute('data-dsh-memory-logo'), '1', '带记号,observer 再来时跳过')
+    assert.equal(shapes[1]!.getAttribute('stroke'), 'currentColor')
+    assert.equal(navIcon.children.length, 1, 'span 下仍然只有一个槽位孩子,没有裸图形')
+
+    // 幂等:再跑一次不重复加图形
+    paintNavIcon(navIcon)
+    assert.equal(painted!.children.length, 2)
+
+    // 入参本身就是 svg 时直接画在它身上(旧宿主形态)
+    const bareSvg = el('svg')
+    paintNavIcon(bareSvg)
+    assert.equal(bareSvg.getAttribute('viewBox'), '0 0 16 16')
+    assert.equal(bareSvg.children.length, 2)
+
+    // 完全没有 svg 的宿主:自己造一颗挂进去,而不是把图形裸挂在 span 下
+    const emptySpan = el('span')
+    paintNavIcon(emptySpan)
+    const created = emptySpan.find('svg')
+    assert.ok(created, '没有 svg 时要补一颗,而不是裸挂 rect/path')
+    assert.equal(created!.children.length, 2)
+    assert.equal(emptySpan.children.length, 1)
+  } finally {
+    globals.document = saved.document
+  }
+})
+
 test('记忆树布局:按作用域 / 类型分层,并连出修正与被修正的关系', async () => {
   const { exports } = await loadBundle()
   const build = (exports.__test as {
@@ -4478,4 +4572,3 @@ test('0.41.0 startOrganizeSession：create → openSession → prompt 发送开�
   assert.ok(parts[0]!.text.includes('整理当前工作区的记忆'), '首条消息是整理提示词')
   assert.equal(sent[0]![1], 'queue')
 })
-

@@ -8621,7 +8621,9 @@ window.__ModuleLoader__.load({
     function NavLineIcon({ size = 16 } = {}) {
       return h('svg', { width: size, height: size, viewBox: NAV_VIEW_BOX, fill: 'none', 'aria-hidden': 'true' },
         h('rect', { ...NAV_FRAME, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3 }),
-        h('path', { d: NAV_RING, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        // `data-dsh-memory-logo` 与 NAV_DOM 那份 DOM 版共用同一个记号:两条渲染路径
+        // (React 槽位 / DOM 覆盖)都靠它认出「这已经是年轮线稿了」。
+        h('path', { d: NAV_RING, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'data-dsh-memory-logo': '1' }),
       )
     }
 
@@ -9962,6 +9964,18 @@ window.__ModuleLoader__.load({
           }),
         ))
 
+        // 设置侧栏那一行的图标:宿主 0.2.3 起有**官方**槽位 `settings.section.icon`
+        // (list + `only: row.id`,注册 id 必须等于 settings.section 的 id)。走它就不会
+        // 再和宿主抢 DOM —— 见 wrapSettingsNav 里那段覆盖逻辑(只留给没有该槽位的旧宿主)。
+        try {
+          slots.inject('settings.section.icon', () => slots.register(
+            { name: 'settings.section.icon', id: 'memory', order: 24 },
+            (props) => React.createElement(NavLineIcon, { size: props && props.size ? props.size : 16 }),
+          ))
+        } catch (error) {
+          console.warn('[dsh-memory] 设置侧栏图标注册失败(回退 DOM 覆盖):', error?.message)
+        }
+
         // 侧栏入口(可选):开启后在左侧栏「插件」下方多一个「记忆系统」,点击在主界面打开面板。
         // 注册契约见 dsh-client-ui-schedule:sidebar.panellist 给 id/label/icon,main 用同一个 key。
         let sidebarDisposers = null
@@ -10124,16 +10138,15 @@ window.__ModuleLoader__.load({
     /**
      * 设置侧栏「记忆系统」那一行的图标 —— 与侧栏入口、插件列表共用同一只年轮。
      *
-     * 宿主把导航图标写死在 `dsh-client-ui-settings-general` 的 `navIcon(id)` 里:只有
-     * account / models / agent-presets / plugins / archived-sessions 五个 id 有专属图标
-     * (`IconUserOutlineMedium` 等),其余(包括我们的 `memory`)一律回退成**齿轮**
-     * `IconSettingsOutlineMedium`。`settings.section` 的注册契约是
-     * `{ name, id, order, label, locale, inject }` —— **没有 icon 字段**,宿主也不读插件包
-     * `package.json` 的 `icon`(那个只用于插件管理器的卡片/行),所以插件侧没有任何
-     * "官方指定图标"的入口。
+     * **两条路,官方槽位优先**:
+     *   ① 宿主 0.2.3 起声明了 `settings.section.icon`(list + `only: row.id`):注册 id 等于
+     *      `settings.section` 的 id 就渲染在自己那一格里,连默认齿轮都不画。这是正路,
+     *      `apply()` 里第一个注册就是它。
+     *   ② 更早的宿主没有这个槽位,`navIcon(id)` 写死:只有 account / models / agent-presets /
+     *      plugins / archived-sessions 几个 id 有专属图标,其余(含 `memory`)一律回退成
+     *      **齿轮** `IconSettingsOutlineMedium`。那时才用下面这套 DOM 覆盖兜底。
      *
-     * 因此只有一条路:用宿主自己的类名做一次**定向覆盖** —— 把那颗齿轮**就地**换成我们的
-     * 记号。三条护栏让它不会把界面弄坏:
+     * DOM 覆盖的护栏(仍然有效,只是现在只服务旧宿主):
      *   1. 选择器只认 className 的**后缀**:宿主的类名是 CSS Modules 生成的
      *      `<hash>_navCell` / `<hash>_navIcon`(hash 随构建变),所以用
      *      `[class*="_navIcon"]` 匹配,hash 变了也照样命中;
@@ -10141,7 +10154,7 @@ window.__ModuleLoader__.load({
      *      `dsh-memory-nav` 标记类,规则全部限定在它下面 —— 其它区块(账号/模型/插件市场)
      *      的图标一个都不碰。标记打在**按钮自己**身上而不是它所在的列表上:整列共用一个
      *      列表容器,标在容器上会波及所有区块。
-     *   3. **不改布局、不插 DOM**:那颗 svg 还是宿主自己渲染的,我们只把它内部换成线稿,
+     *   3. **不改布局**:那颗 svg 还是宿主自己渲染的,我们只把它内部换成线稿,
      *      盒子尺寸/行高/对齐全由宿主保证。
      *
      * 记号必须和这一列**同一规范**:16 网格、`fill:none`、`stroke:currentColor`、1.3 描边。
@@ -10149,13 +10162,17 @@ window.__ModuleLoader__.load({
      * 色块,和旁边的线稿不一致。0.9.4 起画成**年轮线稿**:圆角瓦片轮廓 + 1.75 圈螺旋,
      * 形状仍来自插件美术,但颜色只跟 currentColor,深浅主题自动适配。
      *
-     * 实现:把宿主那颗 svg 的**子节点**换成线稿(viewBox 保持 16 网格)。三条被否掉的
-     * 路,留给后来人:
+     * 0.56.0 修的坑:0.2.3 宿主把 `settings.section.icon` 的内容包在
+     * `<span class="…_navIcon">` 里,而 `[class*="_navIcon"]` 选中的正是**这个 span**。
+     * 旧代码把它当 svg 用(`setAttribute('viewBox')` + `replaceChildren(rect, path)`),
+     * 于是宿主那颗 svg 被删掉、图形裸挂在 span 下 —— 脱离 `<svg>` 的 rect/path 不渲染,
+     * 设置侧栏那一行就成了 0×0 的空格子(「图标不显示」)。现在 paintNavIcon 先找真正的
+     * svg,找不到才自己造一颗。
+     *
+     * 三条被否掉的路,留给后来人:
      *   - `::before` 补一个(0.5.3):真机上盒子没成形 —— 齿轮没了、记号也没出现,空一格;
      *   - 给 svg 上背景图(0.5.4):能画出来,但只能画色块,画不出 1.3 描边的线稿;
      *   - `content: url(...)` 替换 svg 内容:SVG 元素不支持 content 替换,实测无效。
-     * 换子节点这条路的失败模式是良性的:svg 由宿主渲染,我们只动它的孩子,尺寸/对齐/行高
-     * 一定由宿主保证;万一类名约定变了,选中不到就没有任何改动,图标保持原样。
      * React 若重渲染把图形覆盖回去,observer 会在下一轮按子节点重新补上。
      */
     const NAV_DOM = [
@@ -10171,10 +10188,34 @@ window.__ModuleLoader__.load({
       return node
     }
 
-    /** 把一颗 nav 图标的图形换成年轮线稿;已经是线稿就跳过(observer 会反复调到这里)。 */
-    function paintNavIcon(svg) {
-      if (svg.querySelector('[data-dsh-memory-logo]') !== null) return
+    /**
+     * 把一颗 nav 图标的图形换成年轮线稿;已经是线稿就跳过(observer 会反复调到这里)。
+     *
+     * 入参**可能不是 `<svg>`**:宿主 0.2.3 起把 `settings.section.icon` 槽位渲染在
+     * `<span class="…_navIcon">` 里,真正那颗 `<svg>` 是它的孩子。0.55.0 及以前直接对
+     * span 调 `setAttribute('viewBox') + replaceChildren(...)`,等于把宿主那颗 svg 删掉、
+     * 把 `<rect>` / `<path>` 裸挂在 span 下 —— 脱离 `<svg>` 的图形不渲染,于是设置侧栏
+     * 那一行只剩一块 0×0 的空格子(用户报的「图标不显示」就是这个)。
+     *
+     * 所以这里先定位真正的 `<svg>`:入参自己是 svg 就用它,否则找它的第一个 svg 孩子;
+     * 两者都没有才自己造一颗(旧宿主直接把图形画在 span 里的形态)。
+     */
+    function paintNavIcon(host) {
+      if (!host || typeof host.querySelector !== 'function') return
+      const isSvg = String(host.tagName ?? '').toLowerCase() === 'svg'
+      let svg = isSvg ? host : host.querySelector('svg')
+      if (svg === null && !isSvg) {
+        svg = document.createElementNS(NAV_ICON_NS, 'svg')
+        svg.setAttribute('width', '16')
+        svg.setAttribute('height', '16')
+        svg.setAttribute('aria-hidden', 'true')
+        host.appendChild(svg)
+      }
+      if (!svg || svg.querySelector('[data-dsh-memory-logo]') !== null) return
       svg.setAttribute('viewBox', NAV_VIEW_BOX)
+      svg.setAttribute('width', svg.getAttribute('width') ?? '16')
+      svg.setAttribute('height', svg.getAttribute('height') ?? '16')
+      svg.setAttribute('fill', 'none')
       svg.replaceChildren(...NAV_DOM.map(svgNode))
     }
 
@@ -10304,4 +10345,3 @@ window.__ModuleLoader__.load({
     return module.exports
   },
 })
-

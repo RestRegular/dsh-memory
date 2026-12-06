@@ -2,6 +2,28 @@
 
 本项目的版本记录。安装 id 与 npm 版本一一对应。
 
+## 0.56.0 — 设置侧栏「记忆系统」的图标不再消失（改成走官方 icon 槽位）
+
+- **问题**：设置面板左侧那一列里，「记忆系统」那一行的图标是**空白**（不是齿轮、也不是年轮，
+  而是 0×0 的空格子）。用户报的「设置里面的图标不显示」就是它。
+- **根因**：0.2.3 宿主把 `settings.section.icon` 槽位渲染成
+  `<span class="_navIcon"><span data-slot="settings.section.icon">…<svg/></span></span>`，
+  而我们的 DOM 覆盖用 `[class*="_navIcon"]` 选中的是**外层那个 span**。旧代码把它当 svg 用：
+  `setAttribute('viewBox', …)` + `replaceChildren(rect, path)` —— 宿主那颗 `<svg>` 被整个删掉，
+  `<rect>` / `<path>` 裸挂在 span 下。脱离 `<svg>` 的图形不渲染，于是那一行只剩一块 0×0 的空格。
+  实测（2026-12-06）：`getBoundingClientRect()` 宽高都是 0，`outerHTML` 里只剩裸 `rect`/`path`。
+- **修复 1（正路）**：宿主早就声明了 `settings.section.icon`（list + `only: row.id`，注册 id 等于
+  `settings.section` 的 id 即渲染在自己那一格，默认齿轮都不画）。现在 `apply()` 里直接注册
+  `{ name: 'settings.section.icon', id: 'memory' }` 渲染同一只年轮线稿 —— 不再和宿主抢 DOM，
+  也不再依赖任何 CSS Modules 类名。
+- **修复 2（兜底）**：`paintNavIcon()` 先定位真正的 `<svg>`：入参自己是 svg 就用它，否则找它的
+  第一个 svg 孩子，两者都没有才自己造一颗挂进去。旧宿主（没有该槽位、靠 DOM 覆盖）那条路仍然可用，
+  而且失败形态变良性 —— 不会再把宿主的 svg 挖空。
+- **记号统一**：`NavLineIcon` 渲染的 `<path>` 也带上 `data-dsh-memory-logo="1"`，两条渲染路径
+  （React 槽位 / DOM 覆盖）用同一个记号判断「这已经是年轮线稿了」，observer 反复触发不会叠加图形。
+- 测试：`client-render.test.ts` 新增 1 例 —— 「宿主给的是 span 时不能把它的 svg 挖掉」，
+  覆盖三种入参（span 包 svg / 裸 svg / 只有 span 没有 svg）与幂等性。全套 770 例 769 pass / 1 skipped。
+
 ## 0.55.0 — 别名不能占真实作用域键（修「整个自定义域被静默劫持」）
 
 - **问题**：作用域**别名**与**自定义作用域键**是两套命名空间，但 `canonicalScope()` 只按
