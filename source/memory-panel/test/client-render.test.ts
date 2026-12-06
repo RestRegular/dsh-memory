@@ -2441,6 +2441,10 @@ test('client apply 注册记忆视图、轨迹徽标与详情页签', async () =
   assert.deepEqual(errors, [], '注册过程不应吞掉异常并打 console.error')
   const spec = (name: string) => registered.find((entry) => entry.spec.name === name)?.spec
   assert.equal(spec('settings.section')?.id, 'memory')
+  // 0.56.0：设置侧栏图标改走宿主官方槽位（id 必须等于 settings.section 的 id），
+  // 不再靠改宿主 DOM —— 那条路会把宿主那颗 svg 挖空、图标变成 0×0 的空格子。
+  assert.equal(spec('settings.section.icon')?.id, 'memory', '注册了设置侧栏图标槽位')
+  assert.ok(injected.includes('settings.section.icon'))
   assert.equal(spec('main')?.key, 'memory')
   assert.equal(spec('sidebar.panellist')?.id, 'memory')
   assert.equal(spec('conversation.view')?.id, 'memory', '会话内「记忆」视图已注册')
