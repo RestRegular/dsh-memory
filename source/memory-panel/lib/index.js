@@ -48,6 +48,10 @@ const CHANGELOG_URLS = [
  * 规整格式:`## <版本> — <标题>` 起一段,段内 `- **要点**：说明` 为条目(可带子项)。
  * 分类按关键词:**修复** → fixed,其余(新增/加/feat) → added,完成事项 → done。
  * 解析失败一律降级为空,面板绝不因为读不到更新日志而报错。
+ *
+ * 0.58.0:每个 release 额外带 `body` —— 该版本整段原文(含子项、续行、正文段落)。
+ * 列表接口只发 items(够画卡片),点版本标题时再按需取 body 画「完整更新内容」弹窗,
+ * 免得每次打开面板都多传两百多 KB 原文。
  */
 function parseChangelog(text) {
   const releases = []
@@ -55,11 +59,12 @@ function parseChangelog(text) {
   for (const line of String(text).split(/\r?\n/)) {
     const heading = /^##\s+(\d+\.\d+\.\d+(?:[-+][\w.]+)?)\s*[—–-]\s*(.+?)\s*$/.exec(line)
     if (heading) {
-      current = { version: heading[1], title: heading[2], items: [] }
+      current = { version: heading[1], title: heading[2], items: [], lines: [] }
       releases.push(current)
       continue
     }
     if (!current) continue
+    current.lines.push(line)
     const item = /^\s*-\s+\*\*(.+?)\*\*\s*(?:[：:]|[—–-]\s*)?\s*(.*)$/.exec(line)
     if (!item) continue
     const title = item[1].trim()
@@ -72,7 +77,25 @@ function parseChangelog(text) {
         : 'added'
     current.items.push({ kind, title, detail })
   }
+  for (const release of releases) {
+    release.body = release.lines.join('\n').replace(/^\s*\n+/, '').replace(/\s+$/, '')
+    delete release.lines
+  }
   return { version: releases[0]?.version ?? '', releases }
+}
+
+/**
+ * 列表口径:去掉每个版本的 `body`。面板卡片只需要 version / title / items。
+ */
+function changelogIndex(changelog) {
+  return {
+    version: changelog.version,
+    releases: changelog.releases.map((release) => ({
+      version: release.version,
+      title: release.title,
+      items: release.items,
+    })),
+  }
 }
 
 let changelogCache
@@ -1078,8 +1101,14 @@ async function handle(ctx, routePath, req, res) {
     }
     // 0.42.0：更新卡片的数据源。CHANGELOG 随版本发布、进程内不会变，读一次缓存住；
     // 读不到(旧包没带/权限)就给空,releases 为空时客户端隐藏卡片,不影响面板其余部分。
+    // 0.58.0：默认只回列表口径(version / title / items)；`?full=1` 才带每个版本的
+    // 整段原文 body，供「点版本标题看完整更新内容」的弹窗用。
     if (method === 'GET' && path === '/changelog') {
-      writeJson(res, { ok: true, value: readChangelog() })
+      const changelog = readChangelog()
+      writeJson(res, {
+        ok: true,
+        value: url.searchParams.get('full') === '1' ? changelog : changelogIndex(changelog),
+      })
       return
     }
     // 归档 / 屏蔽的列表与解除（0.32.0）。面板「记录」页默认把这两类折叠起来，

@@ -363,9 +363,33 @@ test('面板 /changelog:解析随包 CHANGELOG，返回版本与更新/修复/�
       assert.ok(['added', 'fixed', 'done'].includes(item.kind), '条目有合法分类')
       assert.ok(item.title.length > 0, '条目有标题')
     }
+    // 0.58.0：列表口径不带整段原文（两百多 KB 不该每次开面板都传）
+    assert.equal(latest.body, undefined, '列表口径不带 body')
     svc.flushSync()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
+test('面板 /changelog?full=1：带每个版本的整段原文，供「完整更新内容」弹窗用', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-panel-changelog-full-'))
+  const svc = new LocalMemoryService({ storeDir: dir, scopes: { global: true, project: true } })
+  try {
+    const res = fakeRes()
+    await handleRequest(ctxWith(svc), ROUTE, get(`${ROUTE}/changelog?full=1`), res)
+    assert.equal(res.out.status, 200)
+    const value = res.out.body.value
+    const latest = value.releases[0]
+    assert.equal(typeof latest.body, 'string')
+    assert.ok(latest.body.length > 0, '带整段原文')
+    // 原文里含卡片摘要看不到的东西：子项 / 小节 / 正文段落至少有一类
+    assert.ok(/^\s{2,}[-*]\s/m.test(latest.body) || latest.body.split('\n').length > 3, '原文保留多行结构')
+    // 每个版本都有 body（弹窗可切任意版本）
+    for (const release of value.releases) {
+      assert.equal(typeof release.body, 'string', `${release.version} 带 body`)
+    }
+    svc.flushSync()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

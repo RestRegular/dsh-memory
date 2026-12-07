@@ -194,6 +194,35 @@ window.__ModuleLoader__.load({
       '.memp .release-item .kind.fixed{color:#C0563B;border-color:color-mix(in srgb,#C0563B 45%,transparent)}',
       '.memp .release-item .kind.done{color:var(--dsw-alias-brand-primary);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 45%,transparent)}',
       '.memp .release-item .rtext{word-break:break-word}',
+      // 0.58.0：版本标题可点 → 「完整更新内容」弹窗
+      '.memp .release-title .release-open{display:inline-flex;align-items:baseline;gap:6px;max-width:100%;padding:0;border:none;background:transparent;color:inherit;font:inherit;font-weight:600;line-height:1.5;text-align:left;cursor:pointer;border-radius:5px}',
+      '.memp .release-title .release-open:hover{color:var(--dsw-alias-brand-primary)}',
+      '.memp .release-title .release-open:focus-visible{outline:1px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary));outline-offset:2px}',
+      '.memp .release-title .release-open .rtitle{min-width:0}',
+      '.memp .release-open-hint{flex:none;font-size:10.5px;font-weight:400;line-height:1.7;padding:0 6px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;color:var(--dsw-alias-label-secondary)}',
+      '.memp .release-title .release-open:hover .release-open-hint{color:var(--dsw-alias-brand-primary);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 45%,transparent)}',
+      // 弹窗 portal 到 body（见文件头 createPortal 的注释），所以这几条**不带 .memp 前缀**。
+      '.mem-release-mask{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:24px;background:color-mix(in srgb,#000 40%,transparent)}',
+      '.mem-release-dialog{box-sizing:border-box;display:flex;flex-direction:column;width:min(760px,100%);max-height:min(80vh,760px);border:1px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l1));border-radius:14px;background:var(--dsw-alias-bg-layer-1);box-shadow:0 18px 48px rgba(0,0,0,.28);color:var(--dsw-alias-label-primary);font-size:13px;overflow:hidden}',
+      '.mem-release-head{display:flex;align-items:flex-start;gap:10px;padding:14px 16px 10px;border-bottom:1px solid var(--dsw-alias-border-l1)}',
+      '.mem-release-head-main{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}',
+      '.mem-release-head-title{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:13.5px;font-weight:600;line-height:1.5}',
+      '.mem-release-head-title .rv{flex:none;font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:12px;padding:1px 7px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-brand-primary)}',
+      '.mem-release-head-hint{font-size:11.5px;color:var(--dsw-alias-label-secondary)}',
+      '.mem-release-close{flex:none;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:16px;line-height:1;cursor:pointer}',
+      '.mem-release-close:hover{border-color:var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}',
+      '.mem-release-body{padding:12px 16px 16px;overflow:auto;display:flex;flex-direction:column;gap:5px;line-height:1.62;font-size:12.5px;scrollbar-width:thin}',
+      '.mem-release-body .ln{display:flex;gap:8px;align-items:flex-start}',
+      '.mem-release-body .ln.bullet::before{content:"·";flex:none;color:var(--dsw-alias-label-secondary)}',
+      '.mem-release-body .ln.sub{padding-left:18px;color:var(--dsw-alias-label-secondary)}',
+      '.mem-release-body .ln.sub::before{content:"–";flex:none}',
+      '.mem-release-body .ln.cont{padding-left:18px}',
+      '.mem-release-body .ln.head{margin-top:6px;font-weight:600}',
+      '.mem-release-body .ln.gap{height:4px}',
+      '.mem-release-body .tx{flex:1;min-width:0;word-break:break-word}',
+      '.mem-release-body code{font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:11.5px;padding:0 4px;border-radius:4px;background:var(--dsw-alias-bg-layer-2)}',
+      '.mem-release-body strong{font-weight:600;color:var(--dsw-alias-label-primary)}',
+      '.mem-release-foot{display:flex;align-items:center;gap:8px;padding:9px 16px;border-top:1px solid var(--dsw-alias-border-l1);font-size:11.5px;color:var(--dsw-alias-label-secondary)}',
       '.memp .path{max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.memp .danger{color:var(--dsw-alias-label-danger, #e05555);border-color:var(--dsw-alias-label-danger, #e05555)}',
       // 模型与硬件(折叠在向量服务卡片里:默认视图保持干净)
@@ -6969,12 +6998,178 @@ window.__ModuleLoader__.load({
       return items.length > 1 ? `${text} 等 ${items.length} 项` : text
     }
 
+    /**
+     * 0.58.0：把某个版本在 CHANGELOG 里的整段原文拆成「可渲染的行」。
+     *
+     * 卡片里只放 items（解析出来的要点），完整弹窗要的是**原文**：子项、续行、
+     * 小节标题、正文段落都在 body 里。这里只做结构分类，不引任何 Markdown 库
+     * （客户端 bundle 是 classic script，不能带依赖）：
+     *   - 空行 → gap（留白）
+     *   - `### x` / `#### x` → head（小节标题）
+     *   - 缩进 `- x` → sub（子项）
+     *   - 顶格 `- x` → bullet（要点）
+     *   - 缩进的其它行 → cont（上一条要点的续行，保持缩进但不加前缀）
+     *   - 顶格其它行 → text（段落）
+     */
+    function releaseBodyLines(body) {
+      const rows = []
+      for (const raw of String(body ?? '').split(/\r?\n/)) {
+        const line = raw.replace(/\s+$/, '')
+        if (line.trim() === '') { rows.push({ kind: 'gap', text: '' }); continue }
+        const head = /^#{3,6}\s+(.*)$/.exec(line)
+        if (head) { rows.push({ kind: 'head', text: head[1].trim() }); continue }
+        const sub = /^\s{2,}[-*]\s+(.*)$/.exec(line)
+        if (sub) { rows.push({ kind: 'sub', text: sub[1].trim() }); continue }
+        const bullet = /^\s*[-*]\s+(.*)$/.exec(line)
+        if (bullet) { rows.push({ kind: 'bullet', text: bullet[1].trim() }); continue }
+        // 缩进但没有列表符号 = 上一条要点的续行（CHANGELOG 里大量这样折行）。
+        if (/^\s{2,}\S/.test(line)) { rows.push({ kind: 'cont', text: line.trim() }); continue }
+        rows.push({ kind: 'text', text: line.trim() })
+      }
+      // 去掉首尾空行，避免弹窗顶部/底部多出一段空白。
+      while (rows.length > 0 && rows[0].kind === 'gap') rows.shift()
+      while (rows.length > 0 && rows[rows.length - 1].kind === 'gap') rows.pop()
+      return rows
+    }
+
+    /**
+     * 行内标记：`**粗体**` 与 `` `代码` ``。返回可直接交给 h() 的节点数组。
+     * 认不出的标记原样保留，绝不吞字。
+     */
+    function releaseInlineNodes(text, keyPrefix = 'i') {
+      const nodes = []
+      const pattern = /\*\*([^*]+)\*\*|`([^`]+)`/g
+      let last = 0
+      let match
+      let index = 0
+      while ((match = pattern.exec(String(text ?? ''))) !== null) {
+        if (match.index > last) nodes.push(String(text).slice(last, match.index))
+        if (match[1] !== undefined) nodes.push(h('strong', { key: `${keyPrefix}-b${index++}` }, match[1]))
+        else nodes.push(h('code', { key: `${keyPrefix}-c${index++}` }, match[2]))
+        last = match.index + match[0].length
+      }
+      if (last < String(text ?? '').length) nodes.push(String(text).slice(last))
+      return nodes
+    }
+
+    /** 版本号 → 「完整更新内容」弹窗的数据：优先用带 body 的完整口径，退回卡片里的 items。 */
+    function releaseDetail(full, fallback) {
+      const releases = full && Array.isArray(full.releases) ? full.releases : []
+      const version = (fallback && fallback.version) || ''
+      const hit = releases.find((release) => release && release.version === version)
+      const base = hit || fallback || null
+      if (!base) return null
+      const body = typeof base.body === 'string' ? base.body : ''
+      return {
+        version: base.version || version,
+        title: base.title || '',
+        body,
+        rows: releaseBodyLines(body),
+        items: Array.isArray(base.items) ? base.items : (Array.isArray(fallback?.items) ? fallback.items : []),
+      }
+    }
+
+    /**
+     * 0.58.0：「此版本完整更新内容」弹窗。
+     *
+     * 挂在 body 上（portal），Esc / 点遮罩 / 右上角 × 都能关；关掉后焦点回版本标题
+     * （由调用方记 trigger 元素）。原文读不到时退回卡片里那几条 items，绝不空弹窗。
+     */
+    function ReleaseDialog({ detail, loading, onClose }) {
+      const closeRef = React.useRef(null)
+      React.useEffect(() => {
+        const doc = typeof document !== 'undefined' ? document : undefined
+        if (doc === undefined || typeof doc.addEventListener !== 'function') return undefined
+        const onKey = (event) => {
+          if (event && event.key === 'Escape') {
+            if (typeof event.stopPropagation === 'function') event.stopPropagation()
+            onClose()
+          }
+        }
+        // 只在挂载时挂一次监听并聚焦：`onClose` 的行为恒定（清空 detailVersion），
+        // 依赖它会让每次父组件重渲都把焦点抢回关闭按钮。
+        doc.addEventListener('keydown', onKey)
+        try { closeRef.current?.focus?.() } catch { /* 拿不到焦点不影响可读性 */ }
+        return () => { doc.removeEventListener('keydown', onKey) }
+      }, [])
+
+      if (!detail) return null
+      const rows = detail.rows.length > 0 ? detail.rows : []
+      const body = rows.length > 0
+        ? rows.map((row, i) => {
+            if (row.kind === 'gap') return h('div', { className: 'ln gap', key: `r${i}` })
+            const cls = row.kind === 'head' ? 'ln head' : row.kind === 'bullet' ? 'ln bullet' : row.kind === 'sub' ? 'ln sub' : row.kind === 'cont' ? 'ln cont' : 'ln'
+            return h('div', { className: cls, key: `r${i}` },
+              h('span', { className: 'tx' }, ...releaseInlineNodes(row.text, `r${i}`)),
+            )
+          })
+        : detail.items.length > 0
+          ? detail.items.map((item, i) => h('div', { className: 'ln bullet', key: `i${i}` },
+              h('span', { className: 'tx' },
+                ...releaseInlineNodes(item.detail ? `${item.title}：${item.detail}` : item.title, `i${i}`),
+              ),
+            ))
+          : [h('div', { className: 'ln', key: 'empty' }, h('span', { className: 'tx' }, '这个版本没有记录更新条目。'))]
+
+      const dialog = h('div', {
+        className: 'mem-release-mask',
+        onMouseDown: (event) => { if (event && event.target === event.currentTarget) onClose() },
+      },
+        h('div', {
+          className: 'mem-release-dialog',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': `${detail.version} 完整更新内容`,
+        },
+          h('div', { className: 'mem-release-head' },
+            h('div', { className: 'mem-release-head-main' },
+              h('div', { className: 'mem-release-head-title' },
+                h('span', { className: 'rv' }, detail.version),
+                h('span', null, detail.title),
+              ),
+              h('div', { className: 'mem-release-head-hint' }, loading
+                ? '正在读取完整更新内容…'
+                : `共 ${detail.items.length} 条要点 · Esc 或点击空白处关闭`),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'mem-release-close',
+              'aria-label': '关闭',
+              ref: closeRef,
+              onClick: onClose,
+            }, '×'),
+          ),
+          h('div', { className: 'mem-release-body' }, ...body),
+        ),
+      )
+      const target = typeof document !== 'undefined' && document !== null && document.body ? document.body : null
+      return createPortal !== null && target !== null ? createPortal(dialog, target) : dialog
+    }
+
     function UpdateCard({ changelog }) {
       const releases = changelog && Array.isArray(changelog.releases) ? changelog.releases : []
       const current = (changelog && changelog.version) || (releases[0] && releases[0].version) || ''
       const [selected, setSelected] = React.useState(current)
       const [open, setOpen] = React.useState(false)
       const [hover, setHover] = React.useState('')
+      // 0.58.0：点版本标题打开的「完整更新内容」弹窗。`full` 是带 body 的完整口径，
+      // 第一次打开时才拉（列表口径不带原文，两百多 KB 不该每次开面板都传）。
+      const [detailVersion, setDetailVersion] = React.useState('')
+      const [full, setFull] = React.useState(null)
+      const [detailLoading, setDetailLoading] = React.useState(false)
+      // 不用 useCallback：面板客户端只依赖宿主提供的 React 子集（测试桩也只实现
+      // createElement / useState / useEffect / useRef），多要一个 hook 就是多一处
+      // 运行期风险。闭包每次渲染重建，开销可以忽略。
+      const closeDetail = () => setDetailVersion('')
+      const openDetail = (version) => {
+        setDetailVersion(version)
+        if (full !== null) return
+        setDetailLoading(true)
+        api('changelog?full=1')
+          .then((value) => setFull(value))
+          .catch(() => setFull({ version: '', releases: [] }))
+          .finally(() => setDetailLoading(false))
+      }
       // 0.42.3：列表滚动量。卡片的垂直位置要跟着滚动补偿，否则锚在"行号×行高"上，
       // 滚动后光标下的行还在原地、行号却变大，卡片就越掉越远。
       const [scrollTop, setScrollTop] = React.useState(0)
@@ -7052,8 +7247,18 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'release', key: active.version },
           h('div', { className: 'release-title' },
-            h('span', { className: 'rv' }, active.version),
-            active.title,
+            // 0.58.0：版本标题整体可点 → 打开「此版本完整更新内容」弹窗。
+            // 用 button 而不是 div：键盘可聚焦、Enter / Space 原生可用，读屏也能听出是操作。
+            h('button', {
+              type: 'button',
+              className: 'release-open',
+              title: '查看此版本完整更新内容',
+              onClick: () => openDetail(active.version),
+            },
+              h('span', { className: 'rv' }, active.version),
+              h('span', { className: 'rtitle' }, active.title),
+              h('span', { className: 'release-open-hint' }, '完整更新内容'),
+            ),
           ),
           active.items && active.items.length > 0
             ? h('ul', { className: 'release-items' },
@@ -7064,6 +7269,13 @@ window.__ModuleLoader__.load({
               )
             : null,
         ),
+        detailVersion === ''
+          ? null
+          : h(ReleaseDialog, {
+              detail: releaseDetail(full, releases.find((r) => r.version === detailVersion) || active),
+              loading: detailLoading,
+              onClose: closeDetail,
+            }),
       )
     }
 
@@ -10514,6 +10726,11 @@ window.__ModuleLoader__.load({
       // 0.42.0：更新卡片 + 可配置提示词（测试直接驱动）
       UpdateCard: UpdateCard,
       releaseSummaryLine: releaseSummaryLine,
+      // 0.58.0：点版本标题的「完整更新内容」弹窗（原文行分类 + 行内标记 + 弹窗组件）
+      ReleaseDialog: ReleaseDialog,
+      releaseBodyLines: releaseBodyLines,
+      releaseInlineNodes: releaseInlineNodes,
+      releaseDetail: releaseDetail,
       DEFAULT_ORGANIZE_PROMPT: DEFAULT_ORGANIZE_PROMPT,
       SETTINGS_GROUPS: SETTINGS_GROUPS,
     }

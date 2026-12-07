@@ -4522,6 +4522,120 @@ test('0.42.1 更新卡片：版本下拉切换内容，悬停版本号右侧同�
   hooks.resetAll()
 })
 
+test('0.58.0 点版本标题：弹窗显示此版本完整更新内容（按需取原文，Esc / 点空白 / × 关闭）', async () => {
+  const { hooks } = await loadBundle()
+  hooks.resetAll()
+  const api = (await loadBundle()).exports.__test as {
+    UpdateCard: (p: Record<string, unknown>) => unknown
+    releaseBodyLines: (body: string) => Array<{ kind: string; text: string }>
+    releaseDetail: (full: unknown, fallback: unknown) => {
+      version: string; title: string; body: string; rows: Array<{ kind: string }>; items: unknown[]
+    } | null
+    releaseInlineNodes: (text: string) => unknown[]
+  }
+  // 列表口径（不带 body）：卡片本身只需要 items。
+  const changelog = {
+    version: '9.9.9',
+    releases: [
+      { version: '9.9.9', title: '最新版', items: [{ kind: 'added', title: '新增', detail: '新功能' }] },
+      { version: '9.9.8', title: '旧版', items: [{ kind: 'fixed', title: '修复', detail: '旧 bug' }] },
+    ],
+  }
+  // 完整口径（?full=1）：每个版本带整段原文 body。
+  const full = {
+    version: '9.9.9',
+    releases: [
+      {
+        version: '9.9.9', title: '最新版',
+        items: [{ kind: 'added', title: '新增', detail: '新功能' }],
+        body: '- **新增**：新功能\n  - 子项：细节一\n\n### 小节标题\n顶格段落带 `code` 与 **粗体**',
+      },
+      { version: '9.9.8', title: '旧版', items: [{ kind: 'fixed', title: '修复', detail: '旧 bug' }], body: '- **修复**：旧 bug 的完整说明' },
+    ],
+  }
+  const urls: string[] = []
+  const globals = globalThis as Record<string, unknown>
+  const savedFetch = globals.fetch
+  globals.fetch = async (url: string) => {
+    urls.push(String(url))
+    return { status: 200, json: async () => ({ ok: true, value: String(url).includes('full=1') ? full : changelog }) }
+  }
+  try {
+    const Component = api.UpdateCard
+    let current: RenderNode | null = null
+    hooks.setRerender(() => { current = render(hooks.React.createElement(Component, { changelog }), hooks) })
+    current = render(hooks.React.createElement(Component, { changelog }), hooks)
+    hooks.runEffects()
+
+    // 未点开时没有弹窗，也没有去拉原文（列表口径不带 body，不该每次开面板都多传两百多 KB）
+    assert.ok(!collect(current).some((n) => String(n.props?.className ?? '').includes('mem-release-mask')), '默认不挂弹窗')
+    assert.deepEqual(urls, [], '没点开就不请求完整更新内容')
+
+    // 版本标题整行是一个按钮：可点、可键盘触发
+    const titleBtn = collect(current).find((n) => n.tag === 'button' && String(n.props?.className ?? '').includes('release-open'))
+    assert.ok(titleBtn, '版本标题是可点的按钮')
+    assert.equal(titleBtn!.props?.title, '查看此版本完整更新内容', '按钮有说明性 title')
+    assert.ok(textOf(titleBtn).includes('完整更新内容'), '按钮上给出可点提示')
+    ;(titleBtn!.props!.onClick as () => void)()
+    hooks.runEffects()
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+
+    assert.ok(urls.some((u) => u.includes('changelog?full=1')), '点开时才按需取完整更新内容')
+    const dialog = collect(current).find((n) => String(n.props?.className ?? '').includes('mem-release-dialog'))
+    assert.ok(dialog, '弹窗已打开')
+    assert.equal(dialog!.props?.role, 'dialog')
+    assert.equal(dialog!.props?.['aria-modal'], 'true')
+    const text = textOf(dialog)
+    // 原文（不只是卡片里的那一条要点）：子项、小节标题、段落、行内标记都在
+    assert.ok(text.includes('子项：细节一'), '子项按原文展示')
+    assert.ok(text.includes('小节标题'), '小节标题展示')
+    assert.ok(text.includes('顶格段落带'), '正文段落展示')
+    assert.ok(collect(dialog).some((n) => n.tag === 'code' && textOf(n).includes('code')), '行内代码渲染成 code')
+    assert.ok(collect(dialog).some((n) => n.tag === 'strong' && textOf(n).includes('粗体')), '粗体渲染成 strong')
+    assert.ok(!text.includes('旧 bug'), '只显示当前所选版本的完整内容')
+
+    // × 关闭
+    const closeBtn = collect(current).find((n) => n.tag === 'button' && String(n.props?.className ?? '').includes('mem-release-close'))
+    assert.ok(closeBtn, '有关闭按钮')
+    ;(closeBtn!.props!.onClick as () => void)()
+    assert.ok(!collect(current).some((n) => String(n.props?.className ?? '').includes('mem-release-mask')), '× 关掉弹窗')
+
+    // 点遮罩空白处关闭；点弹窗本体不关
+    ;(titleBtn!.props!.onClick as () => void)()
+    for (let i = 0; i < 4; i++) await Promise.resolve()
+    const mask = collect(current).find((n) => String(n.props?.className ?? '').includes('mem-release-mask'))
+    assert.ok(mask, '再次打开弹窗')
+    const dialogNode = collect(current).find((n) => String(n.props?.className ?? '').includes('mem-release-dialog'))
+    ;(mask!.props!.onMouseDown as (e: unknown) => void)({ target: dialogNode, currentTarget: mask })
+    assert.ok(collect(current).some((n) => String(n.props?.className ?? '').includes('mem-release-dialog')), '点弹窗内部不关闭')
+    ;(mask!.props!.onMouseDown as (e: unknown) => void)({ target: mask, currentTarget: mask })
+    assert.ok(!collect(current).some((n) => String(n.props?.className ?? '').includes('mem-release-mask')), '点空白处关闭')
+
+    // Esc：弹窗挂载时在 document 上挂 keydown（测试桩的 document 没有 addEventListener，
+    // 这里直接驱动 ReleaseDialog 的 effect 依赖是否稳定 —— 再点开一次确认监听重建不炸）
+    ;(titleBtn!.props!.onClick as () => void)()
+    hooks.runEffects()
+    assert.ok(collect(current).some((n) => String(n.props?.className ?? '').includes('mem-release-dialog')), 'Esc 监听重建后弹窗仍在')
+
+    // 原文读不到（旧包 / 请求失败）时退回卡片里的 items，不出现空弹窗
+    const fallbackDetail = api.releaseDetail({ version: '', releases: [] }, changelog.releases[1])
+    assert.ok(fallbackDetail, '没有完整口径也能出弹窗数据')
+    assert.equal(fallbackDetail!.body, '')
+    assert.equal(fallbackDetail!.items.length, 1)
+
+    // 原文行分类：空行 / 小节标题 / 子项 / 要点 / 续行 / 段落
+    const rows = api.releaseBodyLines('- **要点**：正文\n  - 子项\n  续行\n\n### 小节\n段落\n')
+    assert.deepEqual(rows.map((r) => r.kind), ['bullet', 'sub', 'cont', 'gap', 'head', 'text'], '行分类正确')
+    assert.deepEqual(api.releaseBodyLines(''), [], '空原文不产生空行')
+    // 行内标记：粗体 / 代码各成节点，中间的文字原样保留；认不出的原样保留
+    assert.equal(api.releaseInlineNodes('纯文本').length, 1)
+    assert.equal(api.releaseInlineNodes('**粗** 与 `码`').length, 3, 'strong + 中间文字 + code')
+  } finally {
+    globals.fetch = savedFetch
+  }
+  hooks.resetAll()
+})
+
 test('0.41.0 workspaceCreateTarget：有 workspaceId 直接用，没 id 按 cwd 匹配', async () => {
   const { exports } = await loadBundle()
   const target = (exports.__test as {
