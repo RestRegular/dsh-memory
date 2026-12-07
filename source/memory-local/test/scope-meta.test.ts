@@ -164,6 +164,40 @@ test('0.27.0 默认描述：scope-meta 没写用途时，目录按作用域类�
   }
 })
 
+test('0.59.0 descriptionSource：模板文案标 default，人写的用途标 custom', async () => {
+  const { svc, done } = makeService()
+  try {
+    const a = agent('s1', 'D:/w')
+    // 系统自动建的会话作用域会把默认描述**原样写进** scope-meta（createdBy: system）——
+    // 只看空串不够，这一句在几百个 session 域里逐字相同。
+    const catalog = svc.scopeCatalog(a)
+    for (const item of catalog) {
+      const meta = svc.scopeMeta(item.scope)
+      if (meta === undefined) {
+        assert.equal(item.descriptionSource, 'default', `${item.scope} 没有元数据 = 默认描述`)
+        continue
+      }
+      assert.equal(
+        item.descriptionSource,
+        meta.createdBy === 'system' ? 'default' : 'custom',
+        `${item.scope} 的 descriptionSource 与 createdBy 不一致`,
+      )
+    }
+    // 人写的用途一律 custom；清空后回退 default。
+    await svc.save({
+      scope: 'handbook', content: '内容', kind: 'fact',
+      scopeDescription: '手写用途', agent: a, visibilityApproved: true,
+    } as never)
+    assert.equal(svc.scopeCatalog(a).find((item) => item.scope === 'handbook')!.descriptionSource, 'custom')
+    svc.describeScope('handbook', '', 's1')
+    const cleared = svc.scopeCatalog(a).find((item) => item.scope === 'handbook')!
+    assert.equal(cleared.descriptionSource, 'default')
+    assert.ok(cleared.description!.includes('按名字聚合'), '清空后回退到类型默认描述')
+  } finally {
+    done()
+  }
+})
+
 test('关闭自定义作用域：目录里不出现自定义条目；元数据文件保留', async () => {
   const first = makeService()
   try {

@@ -643,6 +643,15 @@ export interface ScopeCatalogEntry {
    * 连初始正文也不返回（目录可见、正文不可读的硬边界）。每条最多 3 条、截断。
    */
   initialRecords?: Array<{ id: string; kind: string; content: string; truncated?: boolean }>
+  /**
+   * 0.59.0：`description` 是人写的还是按类型补的默认描述。
+   *
+   * 用途检索（`memory_scopes list + query`）**只用 custom 那份**：默认描述是四类各一句
+   * 模板，几百个 session / project 域的文字完全一样，让它参与检索等于"命中一个就等于
+   * 命中整类"（实测 534 个作用域的目录里，查「记忆作用域权限」会被 511 个 session 域
+   * 的默认描述灌满）。没写过用途的域仍然出现在全量目录里，只是不靠模板文案被搜出来。
+   */
+  descriptionSource?: 'custom' | 'default'
 }
 
 /** 范围外访问的动作(读取 / 写入 / 删除);审批浮层按它换文案。 */
@@ -4941,10 +4950,21 @@ export class LocalMemoryService implements MemoryServiceApi {
       // 0.29.0：被显式清空（描述为空串）与从没写过同样处理，都回退到默认描述。
       const written = typeof meta?.description === 'string' ? meta.description.trim() : ''
       const description = written !== '' ? written : defaultScopeDescription(scope)
+      // 0.59.0：判断这份用途是不是"模板文案"。系统自动建的会话作用域会把默认描述**原样
+      // 写进** scope-meta（`createdBy: 'system'`），所以只看空串不够 —— 那一句在几百个
+      // session 域里逐字相同，进检索面就是噪音。两条判据任一命中即视为 default：
+      // 没写过（回落到默认描述），或写的就是该类型的默认描述 / 由系统写入。
+      const descriptionSource: 'custom' | 'default' = written === ''
+        || meta?.createdBy === 'system'
+        || written === defaultScopeDescription(scope)
+        ? 'default'
+        : 'custom'
       out.push({
         scope,
         ...(name !== undefined ? { name } : {}),
         ...(description !== '' ? { description } : {}),
+        descriptionSource,
+        descriptionSource: written !== '' ? 'custom' : 'default',
         origin: meta?.origin ?? scopeKind(scope),
         ...(inScope || archived ? { records: stat?.records ?? 0 } : {}),
         inScope,

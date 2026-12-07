@@ -13,6 +13,7 @@
                                              
 import { isAbsolute, resolve } from 'node:path'
 import { canonicalWorkspacePath, defaultScopeDescription, normalizeScopeInput, resolveScopeRef } from '../provider/scope.js'
+import { searchScopes } from '../provider/scope-search.js'
 import { resolveTimeWindow, withinTimeWindow,                 } from '../provider/time-filter.js'
 
 /** Shape each tool shares: JSON-schema parameters + canonical output value. */
@@ -157,6 +158,17 @@ import { resolveTimeWindow, withinTimeWindow,                 } from '../provide
                                         
                                            
                                                                                             
+     
+                                                         
+                                                 
+     
+                                          
+     
+                                                                     
+                                          
+                         
+     
+                                                                     
  
 
 // ---------------------------------------------------------------- 屏蔽（0.32.0）
@@ -2263,6 +2275,12 @@ export function memoryListTool(opts                    )                        
                              
                 
      
+                                                         
+                                                     
+                                      
+     
+                
+     
                                       
                                            
                                                              
@@ -2297,6 +2315,13 @@ export function memoryListTool(opts                    )                        
                
                         
                  
+     
+                                                      
+                                     
+     
+                
+                                            
+                   
  
 
 /**
@@ -2323,11 +2348,12 @@ export function memoryListTool(opts                    )                        
 export function memoryScopesTool(opts                    )                                         {
   return {
     name: 'memory_scopes',
-    description: 'List memory scopes with their purpose and access status (metadata only, no content), request session access to out-of-scope scopes, or edit a scope\'s purpose and alias. action="edit" updates the scope description (empty = clear, falls back to the type default) and/or alias (empty = remove); the scope must be writable in this session. action="request" defaults to read-only and requires a reason; absolute restriction never grants access.',
+    description: 'List memory scopes with their purpose and access status (metadata only, no content), search scopes semantically by their purpose description, request session access to out-of-scope scopes, or edit a scope\'s purpose and alias. Pass query with action="list" to rank the whole catalog by how well each scope\'s purpose matches (e.g. query="发布流程的坑"), instead of reading hundreds of scope rows into context. action="edit" updates the scope description (empty = clear, falls back to the type default) and/or alias (empty = remove); the scope must be writable in this session. action="request" defaults to read-only and requires a reason; absolute restriction never grants access.',
     parameters: {
-      action: { type: 'string', enum: ['list', 'request', 'edit'], description: 'list = 目录；request = 申请范围外作用域的会话权限（默认只读）；edit = 编辑某个作用域的描述 / 别名（需要该作用域可写）' },
+      action: { type: 'string', enum: ['list', 'request', 'edit'], description: 'list = 目录（带 query 时按用途相关度排序）；request = 申请范围外作用域的会话权限（默认只读）；edit = 编辑某个作用域的描述 / 别名（需要该作用域可写）' },
       includeOutOfScope: { type: 'boolean', description: 'list：默认 true；false 时只列当前可见域内的作用域。' },
-      limit: { type: 'number', description: 'list：1~200，默认 50' },
+      limit: { type: 'number', description: 'list：1~200，默认 50；带 query 时默认 10（相关度排序后的前 N 个）' },
+      query: { type: 'string', description: 'list：按**作用域用途描述**做语义检索（自然语言，如「发布流程的坑」「向量后端安装」）。命中按相关度排序并带 score / 命中词；范围外作用域仍只给名字 + 用途 + 命中数，不含任何记忆内容。省略 = 原来的全量目录。' },
       scopes: {
         type: 'array',
         items: { type: 'string' },
@@ -2530,6 +2556,47 @@ export function memoryScopesTool(opts                    )                      
         throw toolError(error)
       }
       const filtered = args.includeOutOfScope === false ? all.filter((item) => item.inScope) : all
+      const wanted = typeof args.query === 'string' ? args.query.trim() : ''
+      // 0.59.0：按用途检索。排序面是**整个目录**（不是已列出的前 50 条）——
+      // 547 个作用域里真正的目标常常排在条数/时间排序的末尾，只在首页里找等于没找。
+      if (wanted !== '') {
+        const limit = args.limit !== undefined ? Math.min(200, Math.max(1, args.limit)) : 10
+        // 0.59.0：**默认描述不参与检索**。它是按类型补的一句模板，同一类作用域几百条
+        // 文字完全一样 —— 让它进检索面等于"命中一个就等于命中整类"。没写过用途的域
+        // 仍然靠别名与作用域键被搜到，也仍然出现在全量目录里。
+        const docs = filtered.map((item) => ({
+          scope: item.scope,
+          ...(item.name !== undefined ? { name: item.name } : {}),
+          ...(item.descriptionSource === 'default' ? {} : { description: item.description ?? '' }),
+          origin: item.origin,
+          ...(item.records !== undefined ? { records: item.records } : {}),
+          updatedAt: item.updatedAt,
+          inScope: item.inScope,
+        }))
+        const found = searchScopes(wanted, docs, { limit })
+        const byScope = new Map(filtered.map((item) => [item.scope, item]))
+        // 顺序完全由相关度决定（searchScopes 已排好序），这里只负责把目录条目贴回去，
+        // 并附上命中的 score / 命中词 —— 模型据此判断"真相关"还是"沾边"。
+        const rows = found.hits.flatMap((hit) => {
+          const item = byScope.get(hit.scope)
+          if (item === undefined) return []
+          return [{
+            ...item,
+            match: {
+              score: hit.score,
+              matched: hit.matched,
+              ...(hit.synonymOnly ? { synonymOnly: true } : {}),
+            },
+          }]
+        })
+        return {
+          scopes: rows,
+          total: found.total,
+          omitted: found.omitted,
+          query: wanted,
+          searched: filtered.length,
+        }
+      }
       const limit = args.limit !== undefined ? Math.min(200, Math.max(1, args.limit)) : 50
       return {
         scopes: filtered.slice(0, limit),

@@ -204,7 +204,12 @@ export function renderScopesResult(value                  , label            )  
     }
     return lines.join('\n')
   }
-  if (value.scopes.length === 0) return '当前没有可列出的作用域。'
+  if (value.scopes.length === 0) {
+    // 0.59.0：检索模式下的"没找到"要讲清是"没命中"而不是"没有作用域"。
+    return value.query !== undefined
+      ? `没有作用域的用途与「${value.query}」匹配（已比对 ${value.searched ?? 0} 个作用域）。换个说法、去掉限定词，或直接用 action="list" 看全量目录。`
+      : '当前没有可列出的作用域。'
+  }
   const body = value.scopes.map((item) => {
     // 别名(项目 / 自定义作用域)也带类型前缀:自定义作用域的键本身没有前缀,
     // 直接吐裸名字会和 global / project 混在一起分不清种类。
@@ -213,6 +218,15 @@ export function renderScopesResult(value                  , label            )  
       ? item.description.trim()
       : '（未填写用途）'
     const meta           = []
+    // 0.59.0：检索模式下把相关度与命中词摆在最前面 —— 这是模型判断"要不要申请权限"
+    // 的唯一依据，比条数/时间重要得多。
+    if (item.match !== undefined) {
+      const score = item.match.score.toFixed(2)
+      const terms = item.match.matched.length > 0 ? `命中「${item.match.matched.join('、')}」` : '模糊命中'
+      meta.push(item.match.synonymOnly === true
+        ? `相关度 ${score} · ${terms}（同义扩展，非字面命中）`
+        : `相关度 ${score} · ${terms}`)
+    }
     if (item.records !== undefined) meta.push(`${item.records} 条`)
     if (item.archived === true) {
       // 0.30.0：归档不是权限拒绝，而是会话生命周期 —— 数据仍在，恢复会话即复原。
@@ -244,7 +258,15 @@ export function renderScopesResult(value                  , label            )  
       : ''
     return `- ${name}（${item.scope}）：${description}（${meta.join(' · ')}）${initial}`
   }).join('\n')
-  const tail = value.omitted > 0 ? `\n…另有 ${value.omitted} 个作用域未列出，可调整 limit。` : ''
+  const tail = value.omitted > 0
+    ? (value.query !== undefined
+      ? `\n…另有 ${value.omitted} 个作用域也命中，按相关度排序未列出；要提高 limit，或把 query 写得更具体。`
+      : `\n…另有 ${value.omitted} 个作用域未列出，可调整 limit。`)
+    : ''
+  if (value.query !== undefined) {
+    const searched = value.searched !== undefined ? `（比对 ${value.searched} 个）` : ''
+    return `按用途检索「${value.query}」${searched}，命中 ${value.total} 个，按相关度排序：\n${body}${tail}`
+  }
   return `作用域目录（共 ${value.total} 个）：\n${body}${tail}`
 }
 

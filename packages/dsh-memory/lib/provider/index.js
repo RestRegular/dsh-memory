@@ -643,6 +643,15 @@ export function resolveConfig(config                    = {})                 {
                                            
      
                                                                                             
+     
+                                          
+    
+                                                                  
+                                                       
+                                                       
+                                             
+     
+                                          
  
 
 /** 范围外访问的动作(读取 / 写入 / 删除);审批浮层按它换文案。 */
@@ -4941,10 +4950,21 @@ export class LocalMemoryService                             {
       // 0.29.0：被显式清空（描述为空串）与从没写过同样处理，都回退到默认描述。
       const written = typeof meta?.description === 'string' ? meta.description.trim() : ''
       const description = written !== '' ? written : defaultScopeDescription(scope)
+      // 0.59.0：判断这份用途是不是"模板文案"。系统自动建的会话作用域会把默认描述**原样
+      // 写进** scope-meta（`createdBy: 'system'`），所以只看空串不够 —— 那一句在几百个
+      // session 域里逐字相同，进检索面就是噪音。两条判据任一命中即视为 default：
+      // 没写过（回落到默认描述），或写的就是该类型的默认描述 / 由系统写入。
+      const descriptionSource                       = written === ''
+        || meta?.createdBy === 'system'
+        || written === defaultScopeDescription(scope)
+        ? 'default'
+        : 'custom'
       out.push({
         scope,
         ...(name !== undefined ? { name } : {}),
         ...(description !== '' ? { description } : {}),
+        descriptionSource,
+        descriptionSource: written !== '' ? 'custom' : 'default',
         origin: meta?.origin ?? scopeKind(scope),
         ...(inScope || archived ? { records: stat?.records ?? 0 } : {}),
         inScope,

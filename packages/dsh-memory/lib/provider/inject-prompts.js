@@ -51,6 +51,7 @@ export const DEFAULT_POLICY_PROMPT = `## 记忆系统
 
 - 不确定以往做法、约定、坑，或用户说「上次 / 之前 / 还是那样」→ 先 memory_search，再 memory_get 取正文；查到就复用并说明来源。同一会话已出现过的记忆只回 ID（上下文去重），要正文直接用 memory_get。
 - 命中范围外默认不弹审批，只给作用域清单与用途；确认相关再用 memory_search(requestApproval=true) 或 memory_scopes(request) 申请（按作用域屏蔽会弹审批，谨慎）。查目录 / 权限用 memory_scopes(list)。
+- 不知道某类记忆记在哪个作用域（「发布流程的坑」这种）→ memory_scopes({ action: "list", query: "发布流程的坑" })，按**作用域用途描述**检索全量目录，返回带相关度与命中词的前 N 个；命中范围外时仍只给名字与用途，确认相关再 request。
 - 自定义作用域传裸名（dsh-plugin-dev）；展示名 custom:xxx / project:<路径> / session:<id> 中后两者可直接传。新建自定义作用域 memory_save 要带 scopeDescription；supersedes 跨作用域修正旧记忆必须显式带 scope、用 36 位完整 id，且目标作用域要有写权限。
 - 普通限制下每次 memory_* 都要带 description（一句话说明本次用途）。
 - 无关记忆用 memory_block({id}) 降噪：可逆、不删除数据、可 unblock 复原；memory_forget 只删过时/写错的，别删别人的。

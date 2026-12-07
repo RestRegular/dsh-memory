@@ -13,6 +13,7 @@
 import type { MemoryScope } from 'dsh-memory'
 import { isAbsolute, resolve } from 'node:path'
 import { canonicalWorkspacePath, defaultScopeDescription, normalizeScopeInput, resolveScopeRef } from '../../memory-local/src/scope.ts'
+import { searchScopes } from '../../memory-local/src/scope-search.ts'
 import { resolveTimeWindow, withinTimeWindow, type TimeWindow } from '../../memory-local/src/time-filter.ts'
 
 /** Shape each tool shares: JSON-schema parameters + canonical output value. */
@@ -157,6 +158,17 @@ export interface ScopeCatalogEntryView {
   blockedLevel?: 'session' | 'workspace'
   /** 0.24.0 / D5：初始化记录正文；absolute 下不返回。 */
   initialRecords?: Array<{ id: string; kind: string; content: string; truncated?: boolean }>
+  /**
+   * 0.59.0：`description` 是人写的还是按类型补的默认描述（provider 没提供时视为
+   * custom —— 老 provider 的目录里每条用途都是它自己的，没有模板可撞）。
+   */
+  descriptionSource?: 'custom' | 'default'
+  /**
+   * 0.59.0：`memory_scopes({ action:'list', query })` 的命中依据 —— 相关度分数与
+   * 实际命中的词。模型据此判断"是不是真相关"，而不是看到一个排序就默认相关。
+   * 只有带 query 的目录才有这个字段。
+   */
+  match?: { score: number; matched: string[]; synonymOnly?: boolean }
 }
 
 // ---------------------------------------------------------------- 屏蔽（0.32.0）
@@ -2263,6 +2275,12 @@ export interface ScopesArgs {
   includeOutOfScope?: boolean
   limit?: number
   /**
+   * 0.59.0：action='list' 的语义检索词。给了它，目录不再是"按条数/时间排的全量清单"，
+   * 而是按**作用域用途描述**的相关度排好序的前 N 个 —— Agent 想找「发布流程的坑记在
+   * 哪个域」时不用把几百个作用域读进上下文。省略 = 原来的全量目录。
+   */
+  query?: string
+  /**
    * action='request' 时要申请的作用域（1~5 个）。
    * 这里刻意用扁平字符串数组：DSH 的 defineTool 对象参数要求显式
    * `additionalProperties`，嵌套对象 schema 很容易在注册期抛错（0.24.0 踩过）。
@@ -2297,6 +2315,13 @@ export interface ScopesResult {
   total: number
   /** 因 limit 被省略的条数。 */
   omitted: number
+  /**
+   * 0.59.0：这次是**按用途检索**（`query` 非空）。此时 `total` 是命中总数，
+   * 排序按相关度，`omitted` 是相关度排序后被截掉的命中数。
+   */
+  query?: string
+  /** 检索模式下目录里一共参与比对了多少个作用域（让模型知道检索面有多大）。 */
+  searched?: number
 }
 
 /**
@@ -2323,11 +2348,12 @@ export type ScopesToolResult = ScopesResult | ScopeGrantRequestResultView | Scop
 export function memoryScopesTool(opts: MemoryToolsOptions): ToolSpec<ScopesArgs, ScopesToolResult> {
   return {
     name: 'memory_scopes',
-    description: 'List memory scopes with their purpose and access status (metadata only, no content), request session access to out-of-scope scopes, or edit a scope\'s purpose and alias. action="edit" updates the scope description (empty = clear, falls back to the type default) and/or alias (empty = remove); the scope must be writable in this session. action="request" defaults to read-only and requires a reason; absolute restriction never grants access.',
+    description: 'List memory scopes with their purpose and access status (metadata only, no content), search scopes semantically by their purpose description, request session access to out-of-scope scopes, or edit a scope\'s purpose and alias. Pass query with action="list" to rank the whole catalog by how well each scope\'s purpose matches (e.g. query="发布流程的坑"), instead of reading hundreds of scope rows into context. action="edit" updates the scope description (empty = clear, falls back to the type default) and/or alias (empty = remove); the scope must be writable in this session. action="request" defaults to read-only and requires a reason; absolute restriction never grants access.',
     parameters: {
-      action: { type: 'string', enum: ['list', 'request', 'edit'], description: 'list = 目录；request = 申请范围外作用域的会话权限（默认只读）；edit = 编辑某个作用域的描述 / 别名（需要该作用域可写）' },
+      action: { type: 'string', enum: ['list', 'request', 'edit'], description: 'list = 目录（带 query 时按用途相关度排序）；request = 申请范围外作用域的会话权限（默认只读）；edit = 编辑某个作用域的描述 / 别名（需要该作用域可写）' },
       includeOutOfScope: { type: 'boolean', description: 'list：默认 true；false 时只列当前可见域内的作用域。' },
-      limit: { type: 'number', description: 'list：1~200，默认 50' },
+      limit: { type: 'number', description: 'list：1~200，默认 50；带 query 时默认 10（相关度排序后的前 N 个）' },
+      query: { type: 'string', description: 'list：按**作用域用途描述**做语义检索（自然语言，如「发布流程的坑」「向量后端安装」）。命中按相关度排序并带 score / 命中词；范围外作用域仍只给名字 + 用途 + 命中数，不含任何记忆内容。省略 = 原来的全量目录。' },
       scopes: {
         type: 'array',
         items: { type: 'string' },
@@ -2530,6 +2556,47 @@ export function memoryScopesTool(opts: MemoryToolsOptions): ToolSpec<ScopesArgs,
         throw toolError(error)
       }
       const filtered = args.includeOutOfScope === false ? all.filter((item) => item.inScope) : all
+      const wanted = typeof args.query === 'string' ? args.query.trim() : ''
+      // 0.59.0：按用途检索。排序面是**整个目录**（不是已列出的前 50 条）——
+      // 547 个作用域里真正的目标常常排在条数/时间排序的末尾，只在首页里找等于没找。
+      if (wanted !== '') {
+        const limit = args.limit !== undefined ? Math.min(200, Math.max(1, args.limit)) : 10
+        // 0.59.0：**默认描述不参与检索**。它是按类型补的一句模板，同一类作用域几百条
+        // 文字完全一样 —— 让它进检索面等于"命中一个就等于命中整类"。没写过用途的域
+        // 仍然靠别名与作用域键被搜到，也仍然出现在全量目录里。
+        const docs = filtered.map((item) => ({
+          scope: item.scope,
+          ...(item.name !== undefined ? { name: item.name } : {}),
+          ...(item.descriptionSource === 'default' ? {} : { description: item.description ?? '' }),
+          origin: item.origin,
+          ...(item.records !== undefined ? { records: item.records } : {}),
+          updatedAt: item.updatedAt,
+          inScope: item.inScope,
+        }))
+        const found = searchScopes(wanted, docs, { limit })
+        const byScope = new Map(filtered.map((item) => [item.scope, item]))
+        // 顺序完全由相关度决定（searchScopes 已排好序），这里只负责把目录条目贴回去，
+        // 并附上命中的 score / 命中词 —— 模型据此判断"真相关"还是"沾边"。
+        const rows = found.hits.flatMap((hit) => {
+          const item = byScope.get(hit.scope)
+          if (item === undefined) return []
+          return [{
+            ...item,
+            match: {
+              score: hit.score,
+              matched: hit.matched,
+              ...(hit.synonymOnly ? { synonymOnly: true } : {}),
+            },
+          }]
+        })
+        return {
+          scopes: rows,
+          total: found.total,
+          omitted: found.omitted,
+          query: wanted,
+          searched: filtered.length,
+        }
+      }
       const limit = args.limit !== undefined ? Math.min(200, Math.max(1, args.limit)) : 50
       return {
         scopes: filtered.slice(0, limit),

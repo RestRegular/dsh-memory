@@ -350,3 +350,174 @@ test('memory_save 把 scopeDescription / scopeRule 传给 provider', async () =>
   assert.equal(captured?.scopeDescription, '测试用作用域')
   assert.equal(captured?.scopeRule, '只记录与测试有关的内容')
 })
+
+// ---------------------------------------------------------------- 0.59.0 按用途检索
+
+/** 一个够大的目录：检索必须能在**全量**上排序，而不是只在默认 limit 的首页里找。 */
+const searchEntries: ScopeCatalogEntryView[] = [
+  {
+    scope: 'global',
+    name: '全局',
+    description: '全局作用域：跨项目共享的通用事实与偏好',
+    origin: 'global',
+    records: 40,
+    inScope: true,
+    readable: true,
+    writable: true,
+    canRequestRead: false,
+    canRequestWrite: false,
+    accessStatus: 'default',
+    updatedAt: 10,
+  },
+  {
+    scope: 'release-notes',
+    description: '发布流程与发版检查单：npm 发布、tag 推送、validating 轮询',
+    origin: 'custom',
+    records: 30,
+    inScope: true,
+    readable: true,
+    writable: true,
+    canRequestRead: false,
+    canRequestWrite: false,
+    accessStatus: 'read-write',
+    updatedAt: 9,
+  },
+  {
+    scope: 'vector-ops',
+    description: '向量后端安装与排障：模型下载、embedding 端口、熔断',
+    origin: 'custom',
+    records: 8,
+    inScope: false,
+    readable: false,
+    writable: false,
+    canRequestRead: true,
+    canRequestWrite: false,
+    accessStatus: 'restricted',
+    updatedAt: 8,
+  },
+  // 排在目录末尾（最旧、最新更新最少）：全量检索必须能把它翻出来。
+  {
+    scope: 'handbook',
+    description: '团队手册：评审、分支、发布窗口与上线检查',
+    origin: 'custom',
+    inScope: false,
+    readable: false,
+    writable: false,
+    canRequestRead: true,
+    canRequestWrite: false,
+    accessStatus: 'restricted',
+    updatedAt: 1,
+  },
+]
+
+const searchService = { ...service, scopeCatalog: () => searchEntries }
+const searchTool = memoryScopesTool({ getService: () => searchService })
+
+test('memory_scopes list + query：按用途相关度排序，带 score 与命中词', async () => {
+  const result = await searchTool.execute({ action: 'list', query: '发布流程', description: '找发布流程相关的作用域' }, agentExec)
+  assert.equal(result.query, '发布流程')
+  assert.equal(result.searched, 4)
+  assert.ok(result.total >= 2)
+  const scopes = result.scopes.map((item) => item.scope)
+  assert.equal(scopes[0], 'release-notes', `实际顺序 ${scopes.join(' > ')}`)
+  assert.ok(scopes.includes('handbook'), '条数最少、最旧的那个也要能被翻出来')
+  for (const item of result.scopes) {
+    assert.ok(item.match !== undefined, '检索结果必须带 match')
+    assert.ok(item.match!.score > 0)
+    assert.ok(item.match!.matched.length > 0)
+  }
+})
+
+test('memory_scopes list + query：默认 limit 10，omitted 是相关度排序后被截掉的', async () => {
+  const result = await searchTool.execute({ action: 'list', query: '发布', description: '看命中几个' }, agentExec)
+  assert.ok(result.scopes.length <= 10)
+  assert.equal(result.omitted, Math.max(0, result.total - result.scopes.length))
+})
+
+test('memory_scopes list + query：范围外仍只给名字 + 用途，不给条数与正文', async () => {
+  const result = await searchTool.execute({ action: 'list', query: '发布流程', description: '范围外命中检查' }, agentExec)
+  const outside = result.scopes.find((item) => item.scope === 'handbook')!
+  assert.equal(outside.description?.includes('团队手册'), true, '用途照常可见')
+  assert.equal(outside.records, undefined, '范围外不返回条数')
+  assert.equal('initialRecords' in outside, false, '检索结果不带正文')
+  const text = renderScopesResult(result, (scope) => scope)
+  assert.match(text, /按用途检索「发布流程」/)
+  assert.match(text, /相关度 /)
+  assert.match(text, /命中「/)
+})
+
+test('memory_scopes list + query：includeOutOfScope=false 时不检索范围外', async () => {
+  const result = await searchTool.execute({
+    action: 'list', query: '发布流程', includeOutOfScope: false, description: '只看范围内',
+  }, agentExec)
+  assert.deepEqual(result.scopes.map((item) => item.scope).includes('handbook'), false)
+  assert.equal(result.searched, 2, '比对面也只有范围内的')
+})
+
+test('memory_scopes list + query：没有命中时讲清是"没匹配"而不是"没有作用域"', async () => {
+  const result = await searchTool.execute({ action: 'list', query: '量子纠缠', description: '找不到的查询' }, agentExec)
+  assert.equal(result.total, 0)
+  assert.equal(result.scopes.length, 0)
+  const text = renderScopesResult(result, (scope) => scope)
+  assert.match(text, /没有作用域的用途与「量子纠缠」匹配/)
+  assert.match(text, /已比对 4 个作用域/)
+})
+
+test('memory_scopes list + query：纯空白查询等同没给 query（回全量目录）', async () => {
+  const result = await searchTool.execute({ action: 'list', query: '   ', description: '空白查询' }, agentExec)
+  assert.equal(result.query, undefined)
+  assert.equal(result.total, 4, '回落到全量目录口径')
+  assert.equal(result.scopes[0]?.match, undefined)
+})
+
+test('memory_scopes list + query：默认描述不参与检索（模板文案不是区分度）', async () => {
+  // 真实目录里几百个 session / project 域的用途逐字相同：让它们进检索面，
+  // 查「记忆作用域权限」会被 511 条模板文案灌满。
+  const noisy = [
+    {
+      scope: 'session:s1',
+      description: '会话作用域：仅本会话可见的过程记忆；换会话后经目录发现、不默认读取。',
+      descriptionSource: 'default' as const,
+      origin: 'session' as const,
+      inScope: true,
+      readable: true,
+      writable: true,
+      canRequestRead: false,
+      canRequestWrite: false,
+      accessStatus: 'default' as const,
+      updatedAt: 5,
+    },
+    {
+      scope: 'session:s2',
+      description: '会话作用域：仅本会话可见的过程记忆；换会话后经目录发现、不默认读取。',
+      descriptionSource: 'default' as const,
+      origin: 'session' as const,
+      inScope: true,
+      readable: true,
+      writable: true,
+      canRequestRead: false,
+      canRequestWrite: false,
+      accessStatus: 'default' as const,
+      updatedAt: 4,
+    },
+    {
+      scope: 'handbook',
+      description: '团队约定与流程',
+      descriptionSource: 'custom' as const,
+      origin: 'custom' as const,
+      inScope: false,
+      readable: false,
+      writable: false,
+      canRequestRead: true,
+      canRequestWrite: false,
+      accessStatus: 'restricted' as const,
+      updatedAt: 1,
+    },
+  ]
+  const noisyTool = memoryScopesTool({ getService: () => ({ ...service, scopeCatalog: () => noisy }) })
+  const result = await noisyTool.execute({ action: 'list', query: '过程记忆', description: '查模板文案' }, agentExec)
+  assert.equal(result.total, 0, '模板文案不该被检索命中')
+  // 但别名与作用域键仍然可检索（没写用途的域不是"搜不到"，只是不靠模板被搜到）。
+  const byKey = await noisyTool.execute({ action: 'list', query: 'handbook', description: '按作用域键找' }, agentExec)
+  assert.equal(byKey.scopes[0]?.scope, 'handbook')
+})
