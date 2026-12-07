@@ -213,6 +213,9 @@ window.__ModuleLoader__.load({
       '.mem-release-close:hover{border-color:var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}',
       '.mem-release-body{padding:12px 16px 16px;overflow:auto;display:flex;flex-direction:column;gap:5px;line-height:1.62;font-size:12.5px;scrollbar-width:thin}',
       '.mem-release-body .ln{display:flex;gap:8px;align-items:flex-start}',
+      // 要点之间留一点间距：原文一条要点常常折成好几行（续行），不分开会连成一片。
+      '.mem-release-body .ln.bullet{margin-top:5px}',
+      '.mem-release-body .ln.bullet:first-child{margin-top:0}',
       '.mem-release-body .ln.bullet::before{content:"·";flex:none;color:var(--dsw-alias-label-secondary)}',
       '.mem-release-body .ln.sub{padding-left:18px;color:var(--dsw-alias-label-secondary)}',
       '.mem-release-body .ln.sub::before{content:"–";flex:none}',
@@ -7157,10 +7160,15 @@ window.__ModuleLoader__.load({
       const [detailVersion, setDetailVersion] = React.useState('')
       const [full, setFull] = React.useState(null)
       const [detailLoading, setDetailLoading] = React.useState(false)
+      // 关闭后把焦点还给版本标题按钮：键盘用户不该被扔回 body 重新 Tab 一遍。
+      const triggerRef = React.useRef(null)
       // 不用 useCallback：面板客户端只依赖宿主提供的 React 子集（测试桩也只实现
       // createElement / useState / useEffect / useRef），多要一个 hook 就是多一处
       // 运行期风险。闭包每次渲染重建，开销可以忽略。
-      const closeDetail = () => setDetailVersion('')
+      const closeDetail = () => {
+        setDetailVersion('')
+        try { triggerRef.current?.focus?.() } catch { /* 焦点回填是增强，失败不影响关闭 */ }
+      }
       const openDetail = (version) => {
         setDetailVersion(version)
         if (full !== null) return
@@ -7252,6 +7260,7 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button',
               className: 'release-open',
+              ref: triggerRef,
               title: '查看此版本完整更新内容',
               onClick: () => openDetail(active.version),
             },
