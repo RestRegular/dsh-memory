@@ -15,7 +15,7 @@
  */
 export { DEFAULT_ORGANIZE_PROMPT } from './inject-prompts.ts'
 
-import { BUILTIN_PROMPTS } from './inject-prompts.ts'
+import { BUILTIN_PROMPTS, LEGACY_PROMPTS } from './inject-prompts.ts'
 
 export interface RecallSettings {
   enabled: boolean
@@ -222,34 +222,42 @@ const bool = (value: unknown, fallback: boolean): boolean =>
   typeof value === 'boolean' ? value : fallback
 
 /**
- * 0.60.0 迁移：把「内容恰好等于内置默认」的提示词字段折回空串。
+ * 0.60.0 迁移：把「内容恰好是某代内置默认」的提示词字段折回空串。
  *
  * 0.45.0~0.59.x 会把内置默认文案直接铺进 settings.json，于是升级上来的用户每个
  * 提示词框里都躺着一份"看起来像自己写的"默认文案，永远分不清哪些是他改过的。
- * 这里只在**逐字节等于内置默认**时才折（这种值不可能是用户改出来的），其余原样保留，
- * 所以不会碰任何真正自定义过的提示词。
+ *
+ * 判定面同时覆盖**当前**默认与 `LEGACY_PROMPTS` 里历代发出去过的默认 —— 只认当前这版
+ * 是不够的：0.45.0 时代装、之后没改过提示词的机器，磁盘上躺的是当年那版文案（实测线上
+ * settings.json 就是这样，policy 段 2807 字符，逐字节不等于今天的 998 字符版），
+ * 只比对当前默认的话它会被当成"自定义"永远留在设置里。
+ * 折的判据是**逐字节相等**（这种值不可能是用户改出来的），其余原样保留。
  */
 export function dropBuiltinPrompts(settings: InjectSettings): InjectSettings {
-  const clean = (value: string, builtin: string): string => (value === builtin ? '' : value)
+  const clean = (value: string, channel: string, current: string): string => {
+    if (value === current) return ''
+    const legacy = LEGACY_PROMPTS[channel]
+    return Array.isArray(legacy) && legacy.includes(value) ? '' : value
+  }
   const next: InjectSettings = {
     ...settings,
-    recall: { ...settings.recall, prompt: clean(settings.recall.prompt, BUILTIN_PROMPTS.recall.prompt) },
-    impression: { ...settings.impression, prompt: clean(settings.impression.prompt, BUILTIN_PROMPTS.impression.prompt) },
+    recall: { ...settings.recall, prompt: clean(settings.recall.prompt, 'recall', BUILTIN_PROMPTS.recall.prompt) },
+    impression: { ...settings.impression, prompt: clean(settings.impression.prompt, 'impression', BUILTIN_PROMPTS.impression.prompt) },
     digest: {
       ...settings.digest,
-      prompt: clean(settings.digest.prompt, BUILTIN_PROMPTS.digest.prompt),
-      hintPrompt: clean(settings.digest.hintPrompt, BUILTIN_PROMPTS.digest.hintPrompt),
-      hintFooter: clean(settings.digest.hintFooter, BUILTIN_PROMPTS.digest.hintFooter),
+      prompt: clean(settings.digest.prompt, 'digest', BUILTIN_PROMPTS.digest.prompt),
+      hintPrompt: clean(settings.digest.hintPrompt, 'hintPrompt', BUILTIN_PROMPTS.digest.hintPrompt),
+      hintFooter: clean(settings.digest.hintFooter, 'hintFooter', BUILTIN_PROMPTS.digest.hintFooter),
     },
-    policy: { ...settings.policy, prompt: clean(settings.policy.prompt, BUILTIN_PROMPTS.policy.prompt) },
-    procedures: { ...settings.procedures, prompt: clean(settings.procedures.prompt, BUILTIN_PROMPTS.procedures.prompt) },
+    policy: { ...settings.policy, prompt: clean(settings.policy.prompt, 'policy', BUILTIN_PROMPTS.policy.prompt) },
+    procedures: { ...settings.procedures, prompt: clean(settings.procedures.prompt, 'procedures', BUILTIN_PROMPTS.procedures.prompt) },
     rules: {
       ...settings.rules,
-      prompt: clean(settings.rules.prompt, BUILTIN_PROMPTS.rules.prompt),
-      deltaPrompt: clean(settings.rules.deltaPrompt, BUILTIN_PROMPTS.rules.deltaPrompt),
+      prompt: clean(settings.rules.prompt, 'rules', BUILTIN_PROMPTS.rules.prompt),
+      deltaPrompt: clean(settings.rules.deltaPrompt, 'deltaPrompt', BUILTIN_PROMPTS.rules.deltaPrompt),
     },
-    turnEnd: { ...settings.turnEnd, prompt: clean(settings.turnEnd.prompt, BUILTIN_PROMPTS.turnEnd.prompt) },
-    organize: { ...settings.organize, prompt: clean(settings.organize.prompt, BUILTIN_PROMPTS.organize.prompt) },
+    turnEnd: { ...settings.turnEnd, prompt: clean(settings.turnEnd.prompt, 'turnEnd', BUILTIN_PROMPTS.turnEnd.prompt) },
+    organize: { ...settings.organize, prompt: clean(settings.organize.prompt, 'organize', BUILTIN_PROMPTS.organize.prompt) },
   }
   // 没有字段真的被折时返回**原对象**：调用方靠身份比较判断"要不要写回磁盘"。
   const prompts = (value: InjectSettings): string[] => [

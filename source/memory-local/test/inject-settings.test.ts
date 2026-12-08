@@ -9,7 +9,7 @@ import {
   mergeInjectSettings,
   normalizeInjectSettings,
 } from '../src/inject-settings.ts'
-import { BUILTIN_PROMPTS, DEFAULT_POLICY_PROMPT, resolvePrompt } from '../src/inject-prompts.ts'
+import { BUILTIN_PROMPTS, DEFAULT_POLICY_PROMPT, LEGACY_PROMPTS, resolvePrompt } from '../src/inject-prompts.ts'
 
 function fresh(dir, config = {}) {
   return new LocalMemoryService({ storeDir: dir, scopes: { global: true, project: true }, ...config })
@@ -222,22 +222,27 @@ test('provider: listSync 只读已加载的 scope,按 kind 过滤', async () => 
 test('0.60.0 迁移:老 settings.json 里恰好等于内置默认的提示词折回空串,自定义的不动', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-settings-'))
   try {
-    // 模拟 0.45.0~0.59.x 落盘的样子：默认文案被铺进了 settings.json。
+    // 模拟 0.45.0~0.59.x 落盘的样子：**当年那版**默认文案被铺进了 settings.json。
+    // 特意用 LEGACY_PROMPTS 里的旧文案（不是今天的 BUILTIN_PROMPTS）—— 线上真实情况就是这样，
+    // 只比对当前默认的话这些值会被当成"自定义"永远留在设置里。
+    const legacyPolicy = LEGACY_PROMPTS.policy[0]!
+    const legacyRecall = LEGACY_PROMPTS.recall[0]!
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({
-      recall: { enabled: true, topK: 5, tokenBudget: 500, prompt: BUILTIN_PROMPTS.recall.prompt },
-      policy: { enabled: true, prompt: BUILTIN_PROMPTS.policy.prompt },
+      recall: { enabled: true, topK: 5, tokenBudget: 500, prompt: legacyRecall },
+      policy: { enabled: true, prompt: legacyPolicy },
       rules: { enabled: true, prompt: '我自己写的规则表头' },
       turnEnd: { enabled: false, prompt: BUILTIN_PROMPTS.turnEnd.prompt },
-      organize: { prompt: BUILTIN_PROMPTS.organize.prompt },
+      digest: { prompt: LEGACY_PROMPTS.digest[0]!, hintPrompt: BUILTIN_PROMPTS.digest.hintPrompt, hintFooter: '' },
     }), 'utf8')
 
     const svc = fresh(dir)
     const settings = svc.injectSettings()
-    // 逐字节等于内置默认 → 折回空串（面板才会显示「留空 = 用内置默认」）。
+    // 逐字节等于某代内置默认 → 折回空串（面板才会显示「留空 = 用内置默认」）。
     assert.equal(settings.recall.prompt, '')
     assert.equal(settings.policy.prompt, '')
     assert.equal(settings.turnEnd.prompt, '')
-    assert.equal(settings.organize.prompt, '')
+    assert.equal(settings.digest.prompt, '')
+    assert.equal(settings.digest.hintPrompt, '')
     // 用户真改过的原样保留，迁移不能吃掉自定义内容。
     assert.equal(settings.rules.prompt, '我自己写的规则表头')
     // 注入路径照旧：空串折成内置默认。
