@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import type { MemoryRecord } from 'dsh-memory'
 import { defaultInjectSettings, normalizeInjectSettings } from '../../memory-local/src/inject-settings.ts'
 import {
+  BUILTIN_PROMPTS,
   DEFAULT_DIGEST_HINT_FOOTER,
   DEFAULT_DIGEST_HINT_PROMPT,
   DEFAULT_DIGEST_PROMPT,
@@ -62,8 +63,12 @@ test('策略段:POLICY_TEXT 就是默认值,设置可整段替换', () => {
   assert.equal(POLICY_TEXT, DEFAULT_POLICY_PROMPT)
   const custom = normalizeInjectSettings({ policy: { prompt: '## 我的策略\n先查记忆。' } })
   assert.equal(custom.policy.prompt, '## 我的策略\n先查记忆。')
-  // 清空回退：策略段是模型知道有哪些工具的唯一常驻入口，不能变空。
-  assert.equal(normalizeInjectSettings({ policy: { prompt: '' } }).policy.prompt, DEFAULT_POLICY_PROMPT)
+  // 0.60.0：设置里清空 = 存空串（面板要能看出"还在吃默认"），
+  // 注入时由 resolvePrompt 折成内置默认 —— 策略段是模型知道有哪些工具的唯一常驻入口，不能变空。
+  const cleared = normalizeInjectSettings({ policy: { prompt: '' } }).policy.prompt
+  assert.equal(cleared, '')
+  assert.equal(resolvePrompt(cleared, DEFAULT_POLICY_PROMPT), DEFAULT_POLICY_PROMPT)
+  assert.equal(POLICY_TEXT, resolvePrompt(cleared, DEFAULT_POLICY_PROMPT))
 })
 
 test('召回块:默认用内置表头,改设置后表头跟着变', () => {
@@ -139,16 +144,33 @@ test('流程索引:表头可改,默认仍是内置文案', () => {
   assert.ok(!custom!.text.includes(DEFAULT_PROCEDURES_PROMPT))
 })
 
-test('提示词默认值导出与设置里的默认值一致', () => {
-  // 两处若漂移，注入路径的"留空回退"就会和面板显示不一致。
-  assert.equal(defaultInjectSettings.recall.prompt, DEFAULT_RECALL_PROMPT)
-  assert.equal(defaultInjectSettings.impression.prompt, DEFAULT_IMPRESSION_PROMPT)
-  assert.equal(defaultInjectSettings.digest.prompt, DEFAULT_DIGEST_PROMPT)
-  assert.equal(defaultInjectSettings.digest.hintPrompt, DEFAULT_DIGEST_HINT_PROMPT)
-  assert.equal(defaultInjectSettings.digest.hintFooter, DEFAULT_DIGEST_HINT_FOOTER)
-  assert.equal(defaultInjectSettings.policy.prompt, DEFAULT_POLICY_PROMPT)
-  assert.equal(defaultInjectSettings.rules.prompt, DEFAULT_RULES_PROMPT)
-  assert.equal(defaultInjectSettings.rules.deltaPrompt, DEFAULT_RULES_DELTA_PROMPT)
-  assert.equal(defaultInjectSettings.procedures.prompt, DEFAULT_PROCEDURES_PROMPT)
-  assert.equal(defaultInjectSettings.turnEnd.prompt, DEFAULT_TURN_END_PROMPT)
+test('0.60.0: 设置默认留空，BUILTIN_PROMPTS 与注入用的内置常量逐字段一致', () => {
+  // 设置里的出厂值是空串（= 用内置默认）。
+  assert.equal(defaultInjectSettings.recall.prompt, '')
+  assert.equal(defaultInjectSettings.impression.prompt, '')
+  assert.equal(defaultInjectSettings.digest.prompt, '')
+  assert.equal(defaultInjectSettings.digest.hintPrompt, '')
+  assert.equal(defaultInjectSettings.digest.hintFooter, '')
+  assert.equal(defaultInjectSettings.policy.prompt, '')
+  assert.equal(defaultInjectSettings.rules.prompt, '')
+  assert.equal(defaultInjectSettings.rules.deltaPrompt, '')
+  assert.equal(defaultInjectSettings.procedures.prompt, '')
+  assert.equal(defaultInjectSettings.turnEnd.prompt, '')
+  assert.equal(defaultInjectSettings.organize.prompt, '')
+
+  // 面板「填入默认提示词」读的那份快照必须与注入路径用的常量逐字段相同，
+  // 否则点了按钮填进去的文案和"留空时实际注入的"就不是同一段了。
+  assert.equal(BUILTIN_PROMPTS.recall.prompt, DEFAULT_RECALL_PROMPT)
+  assert.equal(BUILTIN_PROMPTS.impression.prompt, DEFAULT_IMPRESSION_PROMPT)
+  assert.equal(BUILTIN_PROMPTS.digest.prompt, DEFAULT_DIGEST_PROMPT)
+  assert.equal(BUILTIN_PROMPTS.digest.hintPrompt, DEFAULT_DIGEST_HINT_PROMPT)
+  assert.equal(BUILTIN_PROMPTS.digest.hintFooter, DEFAULT_DIGEST_HINT_FOOTER)
+  assert.equal(BUILTIN_PROMPTS.policy.prompt, DEFAULT_POLICY_PROMPT)
+  assert.equal(BUILTIN_PROMPTS.rules.prompt, DEFAULT_RULES_PROMPT)
+  assert.equal(BUILTIN_PROMPTS.rules.deltaPrompt, DEFAULT_RULES_DELTA_PROMPT)
+  assert.equal(BUILTIN_PROMPTS.procedures.prompt, DEFAULT_PROCEDURES_PROMPT)
+  assert.equal(BUILTIN_PROMPTS.turnEnd.prompt, DEFAULT_TURN_END_PROMPT)
+
+  // 空设置渲染出来的仍然就是内置文案（老 settings.json 行为不变）。
+  assert.equal(resolvePrompt(defaultInjectSettings.recall.prompt, DEFAULT_RECALL_PROMPT), DEFAULT_RECALL_PROMPT)
 })

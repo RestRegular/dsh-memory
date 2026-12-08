@@ -337,6 +337,12 @@ window.__ModuleLoader__.load({
       // 0.42.0：多行文本设置(整理记忆提示词)占满整行,textarea 用等宽字体方便读提示词。
       '.memp .setcard-body .setfield-text{grid-column:1/-1;flex-direction:column;align-items:stretch}',
       '.memp .setcard-body .setfield-text textarea{width:100%;box-sizing:border-box;min-height:180px;background:var(--dsw-alias-bg-layer-1);font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:11.5px;line-height:1.55;resize:vertical}',
+      // 0.60.0：提示词默认留空，字段下面挂一排动作（填入默认 / 清空）与当前状态说明。
+      '.memp .setfield-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:2px}',
+      '.memp .setfield-actions button{padding:3px 9px;font-size:11.5px}',
+      '.memp .setfield-actions button:disabled{opacity:.45;cursor:default}',
+      '.memp .setfield-note{font-size:10.5px;line-height:1.45;color:var(--dsw-alias-label-secondary)}',
+      '.memp .setfield-note.is-default{color:var(--dsw-alias-brand-primary)}',
       '.memp .setcard-body .autorecall{grid-column:1/-1}',
       '.memp .setcard-body .autorecall textarea{min-height:132px;background:var(--dsw-alias-bg-layer-1)}',
       '.memp .setcard.datacard .setcard-head{background:var(--dsw-alias-bg-layer-1)}',
@@ -4885,7 +4891,7 @@ window.__ModuleLoader__.load({
           { k: 'enabled', label: '启用', type: 'bool', hint: '关闭后每轮不再按问题检索记忆。' },
           { k: 'topK', label: '最多条数', type: 'num', min: 1, max: 20, step: 1, hint: '每次最多注入几条相关记忆。' },
           { k: 'tokenBudget', label: 'token 预算', type: 'num', min: 50, max: 4000, step: 50, hint: '召回块允许占用的最大 token 数。' },
-          { k: 'prompt', label: '注入提示词', type: 'text', rows: 6, placeholder: '以下是与此请求可能相关的记忆，供参考……', hint: '这段会放在召回块最前面（表头）。留空时恢复内置默认提示词。' },
+          { k: 'prompt', label: '注入提示词', type: 'text', rows: 6, placeholder: '留空 = 用内置默认。点「填入默认提示词」可把它写进设置再改。', hint: '这段会放在召回块最前面（表头）。' },
         ],
       },
       {
@@ -4894,7 +4900,7 @@ window.__ModuleLoader__.load({
         fields: [
           { k: 'enabled', label: '启用', type: 'bool', hint: '关闭后召回直接给长文摘要。' },
           { k: 'chars', label: '每条字数', type: 'num', min: 40, max: 800, step: 20, hint: '每条记忆在召回块里保留多少字。' },
-          { k: 'prompt', label: '注入提示词', type: 'text', rows: 6, placeholder: '以下是与你这次请求可能相关的记忆摘要……', hint: '印象形态召回块的表头。留空时恢复内置默认提示词。' },
+          { k: 'prompt', label: '注入提示词', type: 'text', rows: 6, placeholder: '留空 = 用内置默认。点「填入默认提示词」可把它写进设置再改。', hint: '印象形态召回块的表头。' },
         ],
       },
       {
@@ -4906,9 +4912,9 @@ window.__ModuleLoader__.load({
           { k: 'tokenBudget', label: '正文预算', type: 'num', min: 50, max: 4000, step: 50, hint: '正文摘要的 token 预算；超出部分转成标签索引。' },
           { k: 'hintBudget', label: '标签预算', type: 'num', min: 30, max: 1000, step: 10, hint: '标签索引独立预算，不占正文。' },
           { k: 'hintMaxItems', label: '标签条数', type: 'num', min: 1, max: 30, step: 1, hint: '标签索引最多列几条。' },
-          { k: 'prompt', label: '摘要提示词', type: 'text', rows: 6, placeholder: '以下是本项目 / 全局已有的记忆摘要……', hint: '摘要正文的表头。留空时恢复内置默认提示词。' },
-          { k: 'hintPrompt', label: '索引提示词', type: 'text', rows: 3, placeholder: '相关记忆索引（正文未注入）：', hint: '被截断记录那段标签索引的表头。留空时恢复内置默认提示词。' },
-          { k: 'hintFooter', label: '索引结尾提示词', type: 'text', rows: 3, placeholder: '这些条目的正文尚未加载……', hint: '标签索引末尾的指路句（告诉模型怎么取正文）。留空时恢复内置默认。' },
+          { k: 'prompt', label: '摘要提示词', type: 'text', rows: 6, placeholder: '留空 = 用内置默认。点「填入默认提示词」可把它写进设置再改。', hint: '摘要正文的表头。' },
+          { k: 'hintPrompt', label: '索引提示词', type: 'text', rows: 3, placeholder: '留空 = 用内置默认。', hint: '被截断记录那段标签索引的表头。' },
+          { k: 'hintFooter', label: '索引结尾提示词', type: 'text', rows: 3, placeholder: '留空 = 用内置默认。', hint: '标签索引末尾的指路句（告诉模型怎么取正文）。' },
         ],
       },
       {
@@ -4916,7 +4922,7 @@ window.__ModuleLoader__.load({
         desc: '系统提示常驻段：什么时候该查记忆、查到后怎么用、查不到怎么办、无关记忆什么时候该屏蔽。',
         fields: [
           { k: 'enabled', label: '启用', type: 'bool', hint: '关闭只移除这段提示，不影响记忆检索。' },
-          { k: 'prompt', label: '策略提示词', type: 'text', rows: 18, placeholder: '## 记忆系统……', hint: '整段可改（含标题行）。留空时恢复内置默认提示词。' },
+          { k: 'prompt', label: '策略提示词', type: 'text', rows: 18, placeholder: '留空 = 用内置默认。点「填入默认提示词」可把它写进设置再改。', hint: '整段可改（含标题行）。' },
         ],
       },
       {
@@ -4936,8 +4942,8 @@ window.__ModuleLoader__.load({
           { k: 'maxItems', label: '最多条数', type: 'num', min: 1, max: 40, step: 1, hint: '规则段最多列几条。' },
           { k: 'tokenBudget', label: 'token 预算', type: 'num', min: 50, max: 4000, step: 50, hint: '规则段的 token 上限；mandatory 溢出会额外警告。' },
           { k: 'delta', label: '变更提醒', type: 'bool', hint: '旧会话在下一轮第一步补一条新增 / 编辑过的规则；没变化不重复。' },
-          { k: 'prompt', label: '规则提示词', type: 'text', rows: 5, placeholder: '以下是必须遵守的硬性规则……', hint: '系统提示里规则段的表头。留空时恢复内置默认提示词。' },
-          { k: 'deltaPrompt', label: '变更提醒提示词', type: 'text', rows: 4, placeholder: '以下是新增或变更的硬性规则……', hint: '旧会话补的那条增量消息的表头。留空时恢复内置默认提示词。' },
+          { k: 'prompt', label: '规则提示词', type: 'text', rows: 5, placeholder: '留空 = 用内置默认。', hint: '系统提示里规则段的表头。' },
+          { k: 'deltaPrompt', label: '变更提醒提示词', type: 'text', rows: 4, placeholder: '留空 = 用内置默认。', hint: '旧会话补的那条增量消息的表头。' },
         ],
       },
       {
@@ -4948,7 +4954,7 @@ window.__ModuleLoader__.load({
           { k: 'enabled', label: '启用', type: 'bool', hint: '关闭后流程只能靠 memory_search 主动检索。' },
           { k: 'maxItems', label: '最多条数', type: 'num', min: 1, max: 30, step: 1, hint: '流程索引最多列几条。' },
           { k: 'tokenBudget', label: 'token 预算', type: 'num', min: 50, max: 4000, step: 50, hint: '流程索引的 token 上限。' },
-          { k: 'prompt', label: '索引提示词', type: 'text', rows: 5, placeholder: '以下是当前工作区 / 任务相关的流程索引……', hint: '流程索引的表头。留空时恢复内置默认提示词。' },
+          { k: 'prompt', label: '索引提示词', type: 'text', rows: 5, placeholder: '留空 = 用内置默认。', hint: '流程索引的表头。' },
         ],
       },
       {
@@ -4972,7 +4978,7 @@ window.__ModuleLoader__.load({
               { value: 'smart', label: '按最近工具调用判断' },
             ] },
           { k: 'checkLastCalls', label: '回看调用次数', type: 'num', min: 1, max: 50, step: 1, hint: '按最近工具调用判断时，检查上一轮末尾多少次调用；含 memory_save 就跳过本次提醒。默认 5 次。' },
-          { k: 'prompt', label: '提醒提示词', type: 'text', rows: 5, placeholder: '上一轮若产生了可复用的结论……', hint: '下一轮开头注入的那句提醒。留空时恢复内置默认提示词。' },
+          { k: 'prompt', label: '提醒提示词', type: 'text', rows: 5, placeholder: '留空 = 用内置默认。', hint: '下一轮开头注入的那句提醒。' },
         ],
       },
       {
@@ -4987,7 +4993,7 @@ window.__ModuleLoader__.load({
         desc: '工作区三点菜单「整理记忆」用到的新会话开场提示词；可自由修改整理口径。',
         hint: '工作区的名称与路径会在发送时自动附在提示词末尾，不用手写。',
         fields: [
-          { k: 'prompt', label: '开场提示词', type: 'text', rows: 12, placeholder: '请整理当前工作区的记忆……', hint: '输入即保存；留空时恢复内置默认提示词。' },
+          { k: 'prompt', label: '开场提示词', type: 'text', rows: 12, placeholder: '留空 = 用内置默认。点「填入默认提示词」可把它写进设置再改。', hint: '输入即保存。' },
         ],
       },
     ]
@@ -5067,9 +5073,18 @@ window.__ModuleLoader__.load({
     /**
      * 多行文本设置字段（0.42.0：整理记忆提示词）。用 textarea 而不是单行 input,
      * 输入即保存(与数值/开关一致——面板没有"保存设置"按钮)。
+     *
+     * 0.60.0：提示词字段**默认是空的**（空串 = 用内置默认，服务端 `resolvePrompt` 折）。
+     * 所以这里要能表达三件事：现在吃的是内置默认、想改就自己写、想改内置的就点「填入
+     * 默认提示词」把文案落进设置再编辑。不这么做的话，用户永远分不清「这段是我写的
+     * 还是插件给的」，改内置文案也传不到已经落盘的 settings.json。
      */
-    function SettingTextField({ field, value, onPatch }) {
-      return h('label', { className: 'setfield setfield-text' },
+    function SettingTextField({ field, value, onPatch, defaultText }) {
+      const text = value === undefined || value === null ? '' : String(value)
+      const fallback = typeof defaultText === 'string' ? defaultText : ''
+      const usingDefault = text.trim() === ''
+      const filledDefault = fallback !== '' && text === fallback
+      return h('div', { className: 'setfield setfield-text' },
         h('span', { className: 'setfield-main' },
           h('span', { className: 'setfield-label' }, field.label),
           field.hint ? h('span', { className: 'setfield-hint' }, field.hint) : null,
@@ -5077,15 +5092,34 @@ window.__ModuleLoader__.load({
         h('textarea', {
           rows: field.rows || 10,
           spellCheck: false,
-          value: value === undefined || value === null ? '' : String(value),
+          value: text,
           placeholder: field.placeholder || '',
           onChange: (e) => onPatch(e.target.value),
         }),
+        h('div', { className: 'setfield-actions' },
+          h('button', {
+            type: 'button',
+            disabled: fallback === '' || filledDefault,
+            title: fallback === '' ? '拿不到内置默认文案' : '把内置默认提示词写进设置，之后可自由修改',
+            onClick: () => { if (fallback !== '') onPatch(fallback) },
+          }, '填入默认提示词'),
+          h('button', {
+            type: 'button',
+            disabled: usingDefault,
+            title: '清空这个字段，回到内置默认',
+            onClick: () => onPatch(''),
+          }, '清空'),
+          h('span', {
+            className: usingDefault ? 'setfield-note is-default' : 'setfield-note',
+          }, usingDefault
+            ? '留空：注入时使用内置默认提示词'
+            : filledDefault ? '当前内容与内置默认一致（已写入设置）' : '使用设置里的这段文本'),
+        ),
       )
     }
 
     /** 一张设置卡:标题 + 描述 + 显式的「启用」开关 + 字段网格。 */
-    function SettingsCard({ group, value, rulesCount, patch, tags }) {
+    function SettingsCard({ group, value, rulesCount, patch, tags, defaults }) {
       const enabledField = group.fields.find((field) => field.k === 'enabled' && field.type === 'bool')
       const fields = group.fields.filter((field) => field !== enabledField)
       const enabled = enabledField ? Boolean(value[enabledField.k]) : true
@@ -5121,6 +5155,7 @@ window.__ModuleLoader__.load({
                     field,
                     value: value[field.k],
                     onPatch: (next) => patch(group.key, field.k, next),
+                    defaultText: defaults && defaults[group.key] ? defaults[group.key][field.k] : '',
                   })
                 : h(SettingField, {
                     key: field.k,
@@ -5610,6 +5645,9 @@ window.__ModuleLoader__.load({
 
     function SettingsTab() {
       const [settings, setSettings] = React.useState(null)
+      // 0.60.0：内置默认提示词（服务端 inject-prompts.ts 的同一份常量）。
+      // 提示词字段默认留空，这里拿到的是「点填入默认提示词该写什么」。
+      const [defaults, setDefaults] = React.useState({})
       const [error, setError] = React.useState('')
       const [notice, setNotice] = React.useState('')
       const [rulesCount, setRulesCount] = React.useState(null)
@@ -5617,6 +5655,9 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         api('settings').then(setSettings).catch((e) => setError(String(e.message || e)))
+        api('settings/defaults')
+          .then((value) => setDefaults(value && typeof value === 'object' ? value : {}))
+          .catch(() => setDefaults({}))
         api('status')
           .then((status) => setRulesCount(status && status.rules ? status.rules : null))
           .catch(() => setRulesCount(null))
@@ -5704,6 +5745,7 @@ window.__ModuleLoader__.load({
             value: settings[group.key] || {},
             rulesCount,
             patch,
+            defaults,
             tags: settings.autoRecall && Array.isArray(settings.autoRecall.tags) ? settings.autoRecall.tags : [],
           })),
         ),

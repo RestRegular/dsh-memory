@@ -6,28 +6,22 @@
  * 负责存与发事件,注入半边只负责"每步读一次"。
  *
  * 0.45.0 起：每条会往上下文里注入文本的通道都带一个可改的**提示词**字段
- * (`prompt` / `deltaPrompt` / `hintPrompt` / `hintFooter`)，默认值集中在
- * `inject-prompts.ts`；设置里留空 = 回退默认，不会让某条通道静默失效。
+ * (`prompt` / `deltaPrompt` / `hintPrompt` / `hintFooter`)。
+ *
+ * 0.60.0 起：这些字段**默认存空串**——「没写过」与「写的就是默认文案」在磁盘上
+ * 不再是同一件事。内置默认文案集中在 `inject-prompts.ts`（另有 `BUILTIN_PROMPTS`
+ * 按通道组织一份，面板「填入默认提示词」按钮读它），注入时由 `resolvePrompt`
+ * 把空串折成默认值，所以清空不会让某条通道静默失效。
  */
-import {
-  DEFAULT_DIGEST_HINT_FOOTER,
-  DEFAULT_DIGEST_HINT_PROMPT,
-  DEFAULT_DIGEST_PROMPT,
-  DEFAULT_IMPRESSION_PROMPT,
-  DEFAULT_POLICY_PROMPT,
-  DEFAULT_PROCEDURES_PROMPT,
-  DEFAULT_RECALL_PROMPT,
-  DEFAULT_RULES_DELTA_PROMPT,
-  DEFAULT_RULES_PROMPT,
-  DEFAULT_TURN_END_PROMPT,
-  resolvePrompt,
-} from './inject-prompts.js'
+export { DEFAULT_ORGANIZE_PROMPT } from './inject-prompts.js'
+
+import { BUILTIN_PROMPTS } from './inject-prompts.js'
 
                                  
                   
               
                      
-                                  
+                                    
                 
  
 
@@ -40,11 +34,11 @@ import {
                     
                    
                       
-                
+                            
                 
-                
+                            
                     
-                               
+                                           
                     
  
 
@@ -52,14 +46,14 @@ import {
                                                      
                   
                
-                                            
+                                                       
                 
  
 
                                  
                            
                   
-                                 
+                                   
                 
  
 
@@ -74,7 +68,7 @@ import {
                   
                   
                      
-                               
+                                 
                 
  
 
@@ -89,9 +83,9 @@ import {
                                      
      
                 
-                  
+                              
                 
-                  
+                              
                      
  
 
@@ -137,7 +131,7 @@ export const DEFAULT_AUTO_RECALL_TAGS           = [
                           
                                       
                         
-                               
+                                 
                 
  
 
@@ -167,34 +161,44 @@ export const DEFAULT_AUTO_RECALL_TAGS           = [
 
 export const DEFAULT_STATE_TTL_MS = 7 * 86_400_000
 
-/** 「整理记忆」开场提示词的默认值（面板可改；工作区路径/名称在发出时动态附上）。 */
-export const DEFAULT_ORGANIZE_PROMPT = [
-  '请整理当前工作区的记忆。这是一次性整理会话，严格按下面四步执行：',
-  '1. 扫描：用 memory_scopes({action:"list"}) 看有哪些作用域，再用 memory_list 和 memory_search 找出与这个工作区相关的记忆。排除 kind=rule（硬性规则不参与整理）。',
-  '2. 只分析、出整体报告（这一步不要写任何记忆）：告诉我一共多少条、大致分成哪些主题、每组里哪些是过时结论、哪些是同主题重复、哪些高度重合可以删除。用中文写一份总体情况说明，不要逐条列出来让我逐条确认。',
-  '3. 等我回复确认后再动手（我没确认前不要修改任何记忆）。确认后：同主题的多条记忆合并成一条更完整的，用 memory_save 的 supersedes 传数组一次指向所有旧记忆的完整 id（一条修正多条），旧版本默认退出检索、历史仍可用 memory_get 查到；scope 必须显式传旧记录所在作用域，本会话无写权限时先用 memory_scopes({action:"request"}) 申请。',
-  '4. 高度重合、内容几乎一样的重复记忆才用 memory_forget 删除；拿不准的一律用 supersedes 合并而不是删。删除前在报告里说清是哪几条，我没有单独反对才做。全程不要碰 kind=rule。',
-].join('\n')
+/**
+ * 设置里存的提示词文本：**原样保留**，只有「非字符串 / 纯空白」折成空串。
+ *
+ * 为什么不再在这里折成内置默认（0.60.0）：折了就等于「没写过」与「写的就是默认」
+ * 在磁盘上同一形态，面板永远判断不出某个字段是不是还在吃默认值，也就做不出
+ * 「填入默认提示词」这个动作。空串表示「用默认」，注入时由 `resolvePrompt` 折。
+ */
+const promptText = (value         )         => (typeof value === 'string' && value.trim() !== '' ? value : '')
 
+/**
+ * 设置里的**出厂值**：提示词字段一律空串（= 用内置默认）。
+ *
+ * 为什么不是把默认文案直接铺进设置（0.60.0 的口径变更）：
+ *   - 「没写过」与「写的就是默认文案」在磁盘上区分不开，用户永远无法判断这条通道
+ *     是他自己写的还是我们给的，改默认也不会传播到已经落盘的 settings.json；
+ *   - 面板需要一个「填入默认提示词」的动作，它得有一份**没被写过**的干净状态作为
+ *     起点，否则点了按钮只是把默认再写一遍，看不出差别。
+ * 注入路径完全不受影响：`resolvePrompt` 把空串折成默认，清空不会让通道静默失效。
+ */
 export const defaultInjectSettings                 = {
   recall: {
     enabled: true, topK: 5, tokenBudget: 500,
-    prompt: DEFAULT_RECALL_PROMPT,
+    prompt: '',
   },
   digest: {
     enabled: true, topK: 8, tokenBudget: 800, hintBudget: 160, hintMaxItems: 6,
-    prompt: DEFAULT_DIGEST_PROMPT,
-    hintPrompt: DEFAULT_DIGEST_HINT_PROMPT,
-    hintFooter: DEFAULT_DIGEST_HINT_FOOTER,
+    prompt: '',
+    hintPrompt: '',
+    hintFooter: '',
   },
-  impression: { enabled: true, chars: 120, prompt: DEFAULT_IMPRESSION_PROMPT },
-  policy: { enabled: true, prompt: DEFAULT_POLICY_PROMPT },
+  impression: { enabled: true, chars: 120, prompt: '' },
+  policy: { enabled: true, prompt: '' },
   state: { ttlMs: DEFAULT_STATE_TTL_MS },
-  procedures: { enabled: true, maxItems: 10, tokenBudget: 500, prompt: DEFAULT_PROCEDURES_PROMPT },
+  procedures: { enabled: true, maxItems: 10, tokenBudget: 500, prompt: '' },
   rules: {
     enabled: true, maxItems: 10, tokenBudget: 300, delta: true,
-    prompt: DEFAULT_RULES_PROMPT,
-    deltaPrompt: DEFAULT_RULES_DELTA_PROMPT,
+    prompt: '',
+    deltaPrompt: '',
   },
   autoRecall: {
     enabled: true,
@@ -203,9 +207,9 @@ export const defaultInjectSettings                 = {
     tags: DEFAULT_AUTO_RECALL_TAGS,
     useMemoryTags: true,
   },
-  turnEnd: { enabled: false, mode: 'always', checkLastCalls: 5, prompt: DEFAULT_TURN_END_PROMPT },
+  turnEnd: { enabled: false, mode: 'always', checkLastCalls: 5, prompt: '' },
   sidebar: { enabled: false },
-  organize: { prompt: DEFAULT_ORGANIZE_PROMPT },
+  organize: { prompt: '' },
 }
 
 const clampInt = (value         , min        , max        , fallback        )         => {
@@ -216,6 +220,47 @@ const clampInt = (value         , min        , max        , fallback        )   
 
 const bool = (value         , fallback         )          =>
   typeof value === 'boolean' ? value : fallback
+
+/**
+ * 0.60.0 迁移：把「内容恰好等于内置默认」的提示词字段折回空串。
+ *
+ * 0.45.0~0.59.x 会把内置默认文案直接铺进 settings.json，于是升级上来的用户每个
+ * 提示词框里都躺着一份"看起来像自己写的"默认文案，永远分不清哪些是他改过的。
+ * 这里只在**逐字节等于内置默认**时才折（这种值不可能是用户改出来的），其余原样保留，
+ * 所以不会碰任何真正自定义过的提示词。
+ */
+export function dropBuiltinPrompts(settings                )                 {
+  const clean = (value        , builtin        )         => (value === builtin ? '' : value)
+  const next                 = {
+    ...settings,
+    recall: { ...settings.recall, prompt: clean(settings.recall.prompt, BUILTIN_PROMPTS.recall.prompt) },
+    impression: { ...settings.impression, prompt: clean(settings.impression.prompt, BUILTIN_PROMPTS.impression.prompt) },
+    digest: {
+      ...settings.digest,
+      prompt: clean(settings.digest.prompt, BUILTIN_PROMPTS.digest.prompt),
+      hintPrompt: clean(settings.digest.hintPrompt, BUILTIN_PROMPTS.digest.hintPrompt),
+      hintFooter: clean(settings.digest.hintFooter, BUILTIN_PROMPTS.digest.hintFooter),
+    },
+    policy: { ...settings.policy, prompt: clean(settings.policy.prompt, BUILTIN_PROMPTS.policy.prompt) },
+    procedures: { ...settings.procedures, prompt: clean(settings.procedures.prompt, BUILTIN_PROMPTS.procedures.prompt) },
+    rules: {
+      ...settings.rules,
+      prompt: clean(settings.rules.prompt, BUILTIN_PROMPTS.rules.prompt),
+      deltaPrompt: clean(settings.rules.deltaPrompt, BUILTIN_PROMPTS.rules.deltaPrompt),
+    },
+    turnEnd: { ...settings.turnEnd, prompt: clean(settings.turnEnd.prompt, BUILTIN_PROMPTS.turnEnd.prompt) },
+    organize: { ...settings.organize, prompt: clean(settings.organize.prompt, BUILTIN_PROMPTS.organize.prompt) },
+  }
+  // 没有字段真的被折时返回**原对象**：调用方靠身份比较判断"要不要写回磁盘"。
+  const prompts = (value                )           => [
+    value.recall.prompt, value.impression.prompt, value.digest.prompt, value.digest.hintPrompt,
+    value.digest.hintFooter, value.policy.prompt, value.procedures.prompt, value.rules.prompt,
+    value.rules.deltaPrompt, value.turnEnd.prompt, value.organize.prompt,
+  ]
+  const before = prompts(settings)
+  const after = prompts(next)
+  return before.every((value, i) => value === after[i]) ? settings : next
+}
 
 /** 容错读取:未知字段忽略、越界值夹紧,配置/面板发来脏数据也不该把注入搞崩。 */
 export function normalizeInjectSettings(raw         , base                 = defaultInjectSettings)                 {
@@ -268,7 +313,7 @@ export function normalizeInjectSettings(raw         , base                 = def
       enabled: bool(recall.enabled, base.recall.enabled),
       topK: clampInt(recall.topK, 1, 20, base.recall.topK),
       tokenBudget: clampInt(recall.tokenBudget, 50, 4000, base.recall.tokenBudget),
-      prompt: resolvePrompt(recall.prompt, DEFAULT_RECALL_PROMPT),
+      prompt: promptText(recall.prompt),
     },
     digest: {
       enabled: bool(digest.enabled, base.digest.enabled),
@@ -276,18 +321,18 @@ export function normalizeInjectSettings(raw         , base                 = def
       tokenBudget: clampInt(digest.tokenBudget, 50, 4000, base.digest.tokenBudget),
       hintBudget: clampInt(digest.hintBudget, 30, 1000, base.digest.hintBudget),
       hintMaxItems: clampInt(digest.hintMaxItems, 1, 30, base.digest.hintMaxItems),
-      prompt: resolvePrompt(digest.prompt, DEFAULT_DIGEST_PROMPT),
-      hintPrompt: resolvePrompt(digest.hintPrompt, DEFAULT_DIGEST_HINT_PROMPT),
-      hintFooter: resolvePrompt(digest.hintFooter, DEFAULT_DIGEST_HINT_FOOTER),
+      prompt: promptText(digest.prompt),
+      hintPrompt: promptText(digest.hintPrompt),
+      hintFooter: promptText(digest.hintFooter),
     },
     impression: {
       enabled: bool(impression.enabled, base.impression.enabled),
       chars: clampInt(impression.chars, 40, 800, base.impression.chars),
-      prompt: resolvePrompt(impression.prompt, DEFAULT_IMPRESSION_PROMPT),
+      prompt: promptText(impression.prompt),
     },
     policy: {
       enabled: bool(policy.enabled, base.policy.enabled),
-      prompt: resolvePrompt(policy.prompt, DEFAULT_POLICY_PROMPT),
+      prompt: promptText(policy.prompt),
     },
     state: {
       ttlMs: clampInt(stateTtlInput, 60_000, 365 * 86_400_000, base.state.ttlMs),
@@ -296,15 +341,15 @@ export function normalizeInjectSettings(raw         , base                 = def
       enabled: bool(procedures.enabled, base.procedures.enabled),
       maxItems: clampInt(procedures.maxItems, 1, 30, base.procedures.maxItems),
       tokenBudget: clampInt(procedures.tokenBudget, 50, 4000, base.procedures.tokenBudget),
-      prompt: resolvePrompt(procedures.prompt, DEFAULT_PROCEDURES_PROMPT),
+      prompt: promptText(procedures.prompt),
     },
     rules: {
       enabled: bool(rules.enabled, base.rules.enabled),
       maxItems: clampInt(rules.maxItems, 1, 40, base.rules.maxItems),
       tokenBudget: clampInt(rules.tokenBudget, 50, 4000, base.rules.tokenBudget),
       delta: bool(rules.delta, base.rules.delta),
-      prompt: resolvePrompt(rules.prompt, DEFAULT_RULES_PROMPT),
-      deltaPrompt: resolvePrompt(rules.deltaPrompt, DEFAULT_RULES_DELTA_PROMPT),
+      prompt: promptText(rules.prompt),
+      deltaPrompt: promptText(rules.deltaPrompt),
     },
     autoRecall: {
       enabled: bool(autoRecall.enabled, base.autoRecall.enabled),
@@ -317,14 +362,10 @@ export function normalizeInjectSettings(raw         , base                 = def
       enabled: bool(turnEnd.enabled, base.turnEnd.enabled),
       mode: turnEnd.mode === 'smart' ? 'smart' : 'always',
       checkLastCalls: clampInt(turnEnd.checkLastCalls, 1, 50, base.turnEnd.checkLastCalls),
-      prompt: resolvePrompt(turnEnd.prompt, DEFAULT_TURN_END_PROMPT),
+      prompt: promptText(turnEnd.prompt),
     },
     sidebar: { enabled: bool(sidebar.enabled, base.sidebar.enabled) },
-    organize: {
-      prompt: typeof organize.prompt === 'string' && organize.prompt.trim() !== ''
-        ? organize.prompt
-        : base.organize.prompt,
-    },
+    organize: { prompt: promptText(organize.prompt) },
   }
 }
 

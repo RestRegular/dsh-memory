@@ -9,6 +9,7 @@ import {
   mergeInjectSettings,
   normalizeInjectSettings,
 } from '../src/inject-settings.ts'
+import { BUILTIN_PROMPTS, DEFAULT_POLICY_PROMPT, resolvePrompt } from '../src/inject-prompts.ts'
 
 function fresh(dir, config = {}) {
   return new LocalMemoryService({ storeDir: dir, scopes: { global: true, project: true }, ...config })
@@ -70,8 +71,9 @@ test('mergeInjectSettings: 只合并已知字段,其余保持原值', () => {
   assert.equal(Object.hasOwn(merged, 'nope'), false)
 })
 
-test('0.45.0: 每条注入通道都有可改提示词,默认非空且留空回退默认', () => {
-  // 默认值：每条会注入上下文的通道都得有一份内置文案（不能是空串，否则等于没注入）。
+test('0.60.0: 设置里的提示词默认留空(= 用内置默认),写入后原样保存', () => {
+  // 0.60.0 的口径变更：设置里这些字段的**出厂值**是空串。空串 = 用内置默认，
+  // 由注入路径的 resolvePrompt 折；设置层不再把默认文案铺进磁盘。
   const prompts = [
     defaultInjectSettings.recall.prompt,
     defaultInjectSettings.impression.prompt,
@@ -83,13 +85,27 @@ test('0.45.0: 每条注入通道都有可改提示词,默认非空且留空回�
     defaultInjectSettings.rules.deltaPrompt,
     defaultInjectSettings.procedures.prompt,
     defaultInjectSettings.turnEnd.prompt,
+    defaultInjectSettings.organize.prompt,
   ]
-  for (const prompt of prompts) {
-    assert.equal(typeof prompt, 'string')
-    assert.ok(prompt.trim().length > 0, `内置默认提示词不能为空：${JSON.stringify(prompt)}`)
-  }
+  for (const prompt of prompts) assert.equal(prompt, '', `设置里的提示词默认必须留空：${JSON.stringify(prompt)}`)
 
-  // 改了就生效。
+  // 内置默认文案本身当然非空 —— 否则「留空」就等于没注入。
+  const builtin = [
+    BUILTIN_PROMPTS.recall.prompt,
+    BUILTIN_PROMPTS.impression.prompt,
+    BUILTIN_PROMPTS.digest.prompt,
+    BUILTIN_PROMPTS.digest.hintPrompt,
+    BUILTIN_PROMPTS.digest.hintFooter,
+    BUILTIN_PROMPTS.policy.prompt,
+    BUILTIN_PROMPTS.rules.prompt,
+    BUILTIN_PROMPTS.rules.deltaPrompt,
+    BUILTIN_PROMPTS.procedures.prompt,
+    BUILTIN_PROMPTS.turnEnd.prompt,
+    BUILTIN_PROMPTS.organize.prompt,
+  ]
+  for (const prompt of builtin) assert.ok(prompt.trim().length > 0, `内置默认提示词不能为空：${JSON.stringify(prompt)}`)
+
+  // 改了就生效（用户显式写的文本原样保留，不做 trim）。
   const custom = normalizeInjectSettings({
     recall: { prompt: '召回表头-自定义' },
     impression: { prompt: '印象表头-自定义' },
@@ -110,9 +126,10 @@ test('0.45.0: 每条注入通道都有可改提示词,默认非空且留空回�
   assert.equal(custom.procedures.prompt, '流程表头-自定义')
   assert.equal(custom.turnEnd.prompt, '提醒-自定义')
 
-  // 留空 / 纯空白 / 非字符串一律回退内置默认：清空文本框不能让某条通道静默失效。
+  // 留空 / 纯空白 / 非字符串一律落成空串（= 用内置默认）。
+  // 注意这里**不再**折成默认文案：面板要能看出"这个字段还在吃默认值"。
   for (const dirty of ['', '   \n\t ', null, 42, {}, []]) {
-    const fallback = normalizeInjectSettings({
+    const blank = normalizeInjectSettings({
       recall: { prompt: dirty },
       impression: { prompt: dirty },
       digest: { prompt: dirty, hintPrompt: dirty, hintFooter: dirty },
@@ -120,18 +137,23 @@ test('0.45.0: 每条注入通道都有可改提示词,默认非空且留空回�
       rules: { prompt: dirty, deltaPrompt: dirty },
       procedures: { prompt: dirty },
       turnEnd: { prompt: dirty },
+      organize: { prompt: dirty },
     })
-    assert.equal(fallback.recall.prompt, defaultInjectSettings.recall.prompt, `recall 应回退：${String(dirty)}`)
-    assert.equal(fallback.impression.prompt, defaultInjectSettings.impression.prompt)
-    assert.equal(fallback.digest.prompt, defaultInjectSettings.digest.prompt)
-    assert.equal(fallback.digest.hintPrompt, defaultInjectSettings.digest.hintPrompt)
-    assert.equal(fallback.digest.hintFooter, defaultInjectSettings.digest.hintFooter)
-    assert.equal(fallback.policy.prompt, defaultInjectSettings.policy.prompt)
-    assert.equal(fallback.rules.prompt, defaultInjectSettings.rules.prompt)
-    assert.equal(fallback.rules.deltaPrompt, defaultInjectSettings.rules.deltaPrompt)
-    assert.equal(fallback.procedures.prompt, defaultInjectSettings.procedures.prompt)
-    assert.equal(fallback.turnEnd.prompt, defaultInjectSettings.turnEnd.prompt)
+    assert.equal(blank.recall.prompt, '', `recall 应留空：${String(dirty)}`)
+    assert.equal(blank.impression.prompt, '')
+    assert.equal(blank.digest.prompt, '')
+    assert.equal(blank.digest.hintPrompt, '')
+    assert.equal(blank.digest.hintFooter, '')
+    assert.equal(blank.policy.prompt, '')
+    assert.equal(blank.rules.prompt, '')
+    assert.equal(blank.rules.deltaPrompt, '')
+    assert.equal(blank.procedures.prompt, '')
+    assert.equal(blank.turnEnd.prompt, '')
+    assert.equal(blank.organize.prompt, '')
   }
+
+  // 注入时仍然回退内置默认 —— 清空文本框不能让某条通道静默失效。
+  assert.equal(resolvePrompt(normalizeInjectSettings({ policy: { prompt: '' } }).policy.prompt, BUILTIN_PROMPTS.policy.prompt), DEFAULT_POLICY_PROMPT)
 })
 
 test('0.45.0: 提示词随 settings.json 落盘,重启后读回来;merge 只改传入的那条', () => {
@@ -196,6 +218,44 @@ test('provider: listSync 只读已加载的 scope,按 kind 过滤', async () => 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('0.60.0 迁移:老 settings.json 里恰好等于内置默认的提示词折回空串,自定义的不动', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-settings-'))
+  try {
+    // 模拟 0.45.0~0.59.x 落盘的样子：默认文案被铺进了 settings.json。
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({
+      recall: { enabled: true, topK: 5, tokenBudget: 500, prompt: BUILTIN_PROMPTS.recall.prompt },
+      policy: { enabled: true, prompt: BUILTIN_PROMPTS.policy.prompt },
+      rules: { enabled: true, prompt: '我自己写的规则表头' },
+      turnEnd: { enabled: false, prompt: BUILTIN_PROMPTS.turnEnd.prompt },
+      organize: { prompt: BUILTIN_PROMPTS.organize.prompt },
+    }), 'utf8')
+
+    const svc = fresh(dir)
+    const settings = svc.injectSettings()
+    // 逐字节等于内置默认 → 折回空串（面板才会显示「留空 = 用内置默认」）。
+    assert.equal(settings.recall.prompt, '')
+    assert.equal(settings.policy.prompt, '')
+    assert.equal(settings.turnEnd.prompt, '')
+    assert.equal(settings.organize.prompt, '')
+    // 用户真改过的原样保留，迁移不能吃掉自定义内容。
+    assert.equal(settings.rules.prompt, '我自己写的规则表头')
+    // 注入路径照旧：空串折成内置默认。
+    assert.equal(resolvePrompt(settings.recall.prompt, BUILTIN_PROMPTS.recall.prompt), BUILTIN_PROMPTS.recall.prompt)
+
+    // 迁移是**一次性**的：迁完之后用户点「填入默认提示词」显式写进来的文案
+    // （哪怕正好等于内置默认）必须原样保留，不能被下次启动当成"没写过"再抹掉。
+    svc.updateInjectSettings({ recall: { prompt: BUILTIN_PROMPTS.recall.prompt } })
+    svc.flushSync()
+    const again = fresh(dir)
+    assert.equal(again.injectSettings().recall.prompt, BUILTIN_PROMPTS.recall.prompt, '显式写入的默认文案要保留')
+    assert.equal(again.injectSettings().policy.prompt, '', '已迁移的空串不会被迁移逻辑再动')
+    again.flushSync()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('sidebar: 默认关闭,面板可把它打开', () => {
   assert.equal(normalizeInjectSettings(undefined).sidebar.enabled, false)
   const merged = mergeInjectSettings(defaultInjectSettings, { sidebar: { enabled: true } })

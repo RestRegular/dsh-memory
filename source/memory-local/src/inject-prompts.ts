@@ -5,8 +5,10 @@
  * 每条通道的文本框），设置要落盘、要能通过 HTTP 读写，而注入半边只是一组纯函数。
  * 默认值必须和设置住在同一侧，否则注入半边改设置时拿不到"留空回退成什么"。
  *
- * 约定：设置里存的空串 / 纯空白 = 用这里的默认值（`resolvePrompt`）。
- * 这样老 settings.json、脏数据、用户手滑清空都不会让某条通道静默失效。
+ * 约定（0.60.0 起）：设置里的提示词字段**默认存空串**——「没写过」与「写的就是
+ * 默认文案」在磁盘上不再是同一件事，面板因此能提供「填入默认提示词」按钮把文案
+ * 显式写进去。空串 / 纯空白仍然表示「用这里的默认值」（`resolvePrompt`），所以
+ * 老 settings.json、脏数据、用户手滑清空都不会让某条通道静默失效。
  */
 
 /**
@@ -57,6 +59,37 @@ export const DEFAULT_POLICY_PROMPT = `## 记忆系统
 - 无关记忆用 memory_block({id}) 降噪：可逆、不删除数据、可 unblock 复原；memory_forget 只删过时/写错的，别删别人的。
 - 查不到：低风险按现有风格推断并标注假设；高风险 / 不可逆 / 外部系统 / 凭据 / 发布先问用户，给 2~3 个选项和推荐。
 - 记忆与现场冲突以现场为准，更新过时记忆并告知。有可复用结论先 memory_search 去重再 memory_save。`
+
+/** 「整理记忆」开场提示词的默认值（面板可改；工作区路径/名称在发出时动态附上）。 */
+export const DEFAULT_ORGANIZE_PROMPT = [
+  '请整理当前工作区的记忆。这是一次性整理会话，严格按下面四步执行：',
+  '1. 扫描：用 memory_scopes({action:"list"}) 看有哪些作用域，再用 memory_list 和 memory_search 找出与这个工作区相关的记忆。排除 kind=rule（硬性规则不参与整理）。',
+  '2. 只分析、出整体报告（这一步不要写任何记忆）：告诉我一共多少条、大致分成哪些主题、每组里哪些是过时结论、哪些是同主题重复、哪些高度重合可以删除。用中文写一份总体情况说明，不要逐条列出来让我逐条确认。',
+  '3. 等我回复确认后再动手（我没确认前不要修改任何记忆）。确认后：同主题的多条记忆合并成一条更完整的，用 memory_save 的 supersedes 传数组一次指向所有旧记忆的完整 id（一条修正多条），旧版本默认退出检索、历史仍可用 memory_get 查到；scope 必须显式传旧记录所在作用域，本会话无写权限时先用 memory_scopes({action:"request"}) 申请。',
+  '4. 高度重合、内容几乎一样的重复记忆才用 memory_forget 删除；拿不准的一律用 supersedes 合并而不是删。删除前在报告里说清是哪几条，我没有单独反对才做。全程不要碰 kind=rule。',
+].join('\n')
+
+/**
+ * 按**设置结构**组织的内置默认提示词。
+ *
+ * 设置里这些字段默认是空串（= 用默认），所以面板需要一个地方拿到「默认长什么样」：
+ * 「填入默认提示词」按钮读的就是这份快照（`GET /memory/api/settings/defaults`）。
+ * 形状与 `InjectSettings` 的对应小节一致，只带提示词字段。
+ */
+export const BUILTIN_PROMPTS = {
+  recall: { prompt: DEFAULT_RECALL_PROMPT },
+  impression: { prompt: DEFAULT_IMPRESSION_PROMPT },
+  digest: {
+    prompt: DEFAULT_DIGEST_PROMPT,
+    hintPrompt: DEFAULT_DIGEST_HINT_PROMPT,
+    hintFooter: DEFAULT_DIGEST_HINT_FOOTER,
+  },
+  policy: { prompt: DEFAULT_POLICY_PROMPT },
+  procedures: { prompt: DEFAULT_PROCEDURES_PROMPT },
+  rules: { prompt: DEFAULT_RULES_PROMPT, deltaPrompt: DEFAULT_RULES_DELTA_PROMPT },
+  turnEnd: { prompt: DEFAULT_TURN_END_PROMPT },
+  organize: { prompt: DEFAULT_ORGANIZE_PROMPT },
+} as const
 
 /**
  * 设置里的提示词 → 实际生效的文本：空串 / 纯空白 / 非字符串一律回退内置默认。

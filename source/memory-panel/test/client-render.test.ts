@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Render smoke test for the memory panel client bundle.
  *
  * The panel is hand-written plain JS served through the host's ModuleLoader, so
@@ -16,6 +16,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { BUILTIN_PROMPTS } from '../../memory-local/src/inject-prompts.ts'
 
 /**
  * 合并后客户端 bundle 归单包所有:期望的注册 id 就是那个包的包名。
@@ -1280,24 +1281,37 @@ test('设置标签页:读取注入设置、渲染各组开关并能保存', asyn
   }
 })
 
-test('设置页:每条注入通道都有可改的提示词文本框,输入即保存', async () => {
+test('0.60.0 设置页:提示词默认留空,每条通道都能「填入默认提示词」,输入即保存', async () => {
   const { exports, hooks } = await loadBundle()
   hooks.resetAll()
   const settingsValue = {
-    recall: { enabled: true, topK: 5, tokenBudget: 500, prompt: '召回默认头' },
-    digest: { enabled: true, topK: 8, tokenBudget: 400, hintBudget: 160, hintMaxItems: 6, prompt: '摘要默认头', hintPrompt: '索引默认头', hintFooter: '索引默认结尾' },
-    impression: { enabled: true, chars: 120, prompt: '印象默认头' },
-    policy: { enabled: true, prompt: '## 记忆系统\n默认策略' },
-    procedures: { enabled: true, maxItems: 10, tokenBudget: 500, prompt: '流程默认头' },
-    rules: { enabled: true, maxItems: 10, tokenBudget: 300, delta: true, prompt: '规则默认头', deltaPrompt: '增量默认头' },
-    turnEnd: { enabled: false, prompt: '提醒默认文案' },
-    organize: { prompt: '整理默认提示词' },
+    // 0.60.0：出厂状态就是**全空**——空串 = 用内置默认。
+    recall: { enabled: true, topK: 5, tokenBudget: 500, prompt: '' },
+    digest: { enabled: true, topK: 8, tokenBudget: 400, hintBudget: 160, hintMaxItems: 6, prompt: '', hintPrompt: '', hintFooter: '' },
+    impression: { enabled: true, chars: 120, prompt: '' },
+    policy: { enabled: true, prompt: '' },
+    procedures: { enabled: true, maxItems: 10, tokenBudget: 500, prompt: '' },
+    rules: { enabled: true, maxItems: 10, tokenBudget: 300, delta: true, prompt: '', deltaPrompt: '' },
+    turnEnd: { enabled: false, prompt: '' },
+    organize: { prompt: '' },
+  }
+  // 内置默认（服务端 /settings/defaults 发的那份），按钮填的就是它。
+  const defaultsValue = {
+    recall: { prompt: '召回内置头' },
+    impression: { prompt: '印象内置头' },
+    digest: { prompt: '摘要内置头', hintPrompt: '索引内置头', hintFooter: '索引内置结尾' },
+    policy: { prompt: '## 记忆系统\n内置策略' },
+    procedures: { prompt: '流程内置头' },
+    rules: { prompt: '规则内置头', deltaPrompt: '增量内置头' },
+    turnEnd: { prompt: '提醒内置文案' },
+    organize: { prompt: '整理内置提示词' },
   }
   const calls: Array<{ url: string; method?: string; body?: string }> = []
   let posted: Record<string, unknown> | null = null
   ;(globalThis as Record<string, unknown>).fetch = async (url: unknown, init?: { method?: string; body?: string }) => {
     const u = String(url)
     calls.push({ url: u, method: init?.method, body: init?.body })
+    if (u.includes('/settings/defaults')) return { status: 200, json: async () => ({ ok: true, value: defaultsValue }) }
     if (u.includes('/settings')) {
       if (init?.method === 'POST') {
         posted = JSON.parse(String(init.body))
@@ -1322,12 +1336,11 @@ test('设置页:每条注入通道都有可改的提示词文本框,输入即保
   ;(tab!.props!.onClick as () => void)()
   hooks.runEffects(); await flush(); hooks.runEffects(); await flush()
 
-  // 每条通道一个 textarea:文本字段都渲染成 textarea,并且预填当前生效的提示词。
+  // 每条通道一个 textarea：默认状态**全空**，不再预填内置文案。
   const textareas = collect(current).filter((n) => n.tag === 'textarea')
   const values = textareas.map((n) => String(n.props?.value ?? ''))
-  for (const expected of ['召回默认头', '印象默认头', '摘要默认头', '索引默认头', '索引默认结尾', '默认策略', '流程默认头', '规则默认头', '增量默认头', '提醒默认文案']) {
-    assert.ok(values.some((v) => v.includes(expected)), `设置页应显示可编辑的「${expected}」`)
-  }
+  assert.ok(values.filter((v) => v === '').length >= 10, `提示词文本框默认应为空，实际空框 ${values.filter((v) => v === '').length} 个`)
+  assert.equal(values.some((v) => v.includes('内置头') || v.includes('内置策略')), false, '默认不该把内置文案铺进设置')
 
   // 每个文本框上方都要有 label 与说明,不能只有一片裸 textarea。
   // 注意:自动召回「模式」编辑器的 textarea 不是提示词字段(它存标签),所以单列。
@@ -1338,15 +1351,38 @@ test('设置页:每条注入通道都有可改的提示词文本框,输入即保
     assert.equal(collect(field).filter((n) => n.tag === 'textarea').length, 1, '每个文本字段一个 textarea')
     assert.ok(collect(field).some((n) => String(n.props?.className ?? '') === 'setfield-label'), '文本字段缺少 label')
     assert.ok(collect(field).some((n) => String(n.props?.className ?? '') === 'setfield-hint'), '文本字段缺少 hint')
+    // 每个提示词字段都要有「填入默认提示词」按钮 + 当前状态说明。
+    const actions = collect(field).find((n) => String(n.props?.className ?? '') === 'setfield-actions')
+    assert.ok(actions, '文本字段缺少动作行')
+    const fill = collect(actions).find((n) => n.tag === 'button' && textOf(n).trim() === '填入默认提示词')
+    assert.ok(fill, '文本字段缺少「填入默认提示词」按钮')
+    assert.ok(collect(actions).some((n) => n.tag === 'button' && textOf(n).trim() === '清空'), '文本字段缺少「清空」按钮')
+    assert.ok(textOf(actions).includes('留空'), '留空状态要说清"注入时用内置默认"')
   }
 
+  /** 按字段 label 精确取一个提示词字段（'变更提醒提示词' 里也含 '提醒提示词'，不能用 includes）。 */
+  const fieldByLabel = (label: string) => textFields.find((n) => collect(n)
+    .some((child) => String(child.props?.className ?? '') === 'setfield-label' && textOf(child).trim() === label))
+
+  // 点「填入默认提示词」→ 把内置文案写进设置并自动保存。
+  const recallField = fieldByLabel('注入提示词')
+  assert.ok(recallField, '有召回提示词字段')
+  const recallFill = collect(recallField!).find((n) => n.tag === 'button' && textOf(n).trim() === '填入默认提示词')
+  ;(recallFill!.props!.onClick as () => void)()
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  assert.equal(((posted as Record<string, unknown>).recall as { prompt?: string }).prompt, '召回内置头', '按钮把内置默认写进设置')
+
   // 改轮末提醒的提示词 → 自动保存到 turnEnd.prompt（没有「保存设置」按钮）。
-  const turnEndArea = textareas[values.findIndex((v) => v.includes('提醒默认文案'))]
+  const turnEndField = fieldByLabel('提醒提示词')
+  assert.ok(turnEndField, '有轮末提醒提示词字段')
+  const turnEndArea = collect(turnEndField!).find((n) => n.tag === 'textarea')
   ;(turnEndArea!.props!.onChange as (e: unknown) => void)({ target: { value: '记得记一条。' } })
   await new Promise((resolve) => setTimeout(resolve, 400))
   assert.ok(posted, '改动即自动保存')
   assert.equal(((posted as Record<string, unknown>).turnEnd as { prompt?: string }).prompt, '记得记一条。')
   assert.ok(calls.some((c) => c.method === 'POST' && c.url.includes('/settings')))
+  // 面板确实向服务端要过内置默认文案（否则按钮填不出东西）。
+  assert.ok(calls.some((c) => c.url.includes('/settings/defaults')), '应拉取内置默认提示词')
 })
 
 test('记录页:点「新建」出现表单,可选 rule 类型;设置页有导入/导出', async () => {
@@ -4435,6 +4471,14 @@ test('0.41.0 整理记忆提示词：先出报告、合并用 supersedes 一修�
   const t = { workspaceId: 'ws-1', path: 'D:/work/proj', displayTitle: '项目 X' }
   assert.equal(custom(t, '自己写的口径'), '自己写的口径\n工作区：项目 X（D:/work/proj）', '自定义提示词 + 工作区信息')
   assert.equal(custom(t, ''), (exports.__test as { DEFAULT_ORGANIZE_PROMPT: string }).DEFAULT_ORGANIZE_PROMPT + '\n工作区：项目 X（D:/work/proj）', '空串回退默认')
+  // 0.60.0：客户端内置的这份默认必须与服务端 `BUILTIN_PROMPTS.organize.prompt`
+  // （= 面板「填入默认提示词」按钮填的那段、也是留空时真正发出去的那段）逐字节一致。
+  // 两处各写一份文案是历史包袱，这条断言就是防它们慢慢漂移。
+  assert.equal(
+    (exports.__test as { DEFAULT_ORGANIZE_PROMPT: string }).DEFAULT_ORGANIZE_PROMPT,
+    BUILTIN_PROMPTS.organize.prompt,
+    '客户端内置整理提示词与服务端 BUILTIN_PROMPTS.organize.prompt 必须一致',
+  )
   // 设置里新增了可修改的整理记忆提示词组
   const groups = (exports.__test as {
     SETTINGS_GROUPS: Array<{ key: string; fields: Array<{ k: string; type: string }> }>

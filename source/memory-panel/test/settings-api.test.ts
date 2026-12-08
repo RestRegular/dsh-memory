@@ -41,11 +41,10 @@ test('面板 /settings:GET 返回默认设置', async () => {
     assert.equal(res.out.body.ok, true)
     assert.equal(res.out.body.value.recall.enabled, true)
     assert.equal(res.out.body.value.turnEnd.enabled, false)
-    // 0.42.0：整理记忆提示词是可改设置，默认非空
-    assert.equal(typeof res.out.body.value.organize.prompt, 'string')
-    assert.ok(res.out.body.value.organize.prompt.includes('整理当前工作区的记忆'))
-    // 0.45.0：每条注入通道的提示词也可改，默认必须非空（否则等于少注入一段上下文）
+    // 0.60.0：整理记忆 / 每条注入通道的提示词都可改，但**默认留空**
+    // （空串 = 用内置默认，注入时由 resolvePrompt 折；设置层不再铺默认文案）。
     for (const [group, key] of [
+      ['organize', 'prompt'],
       ['recall', 'prompt'],
       ['impression', 'prompt'],
       ['digest', 'prompt'],
@@ -59,7 +58,7 @@ test('面板 /settings:GET 返回默认设置', async () => {
     ]) {
       const value = res.out.body.value[group][key]
       assert.equal(typeof value, 'string', `${group}.${key} 应是可改的字符串`)
-      assert.ok(value.trim().length > 0, `${group}.${key} 的默认值不能为空`)
+      assert.equal(value, '', `${group}.${key} 的默认值应为空串（= 用内置默认）`)
     }
     svc.flushSync()
   } finally {
@@ -67,7 +66,42 @@ test('面板 /settings:GET 返回默认设置', async () => {
   }
 })
 
-test('面板 /settings:POST 可改注入提示词,留空回退默认并持久化', async () => {
+test('面板 /settings/defaults:内置默认提示词逐字段非空,供「填入默认提示词」按钮用', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-panel-settings-'))
+  const svc = new LocalMemoryService({ storeDir: dir, scopes: { global: true, project: true } })
+  try {
+    const res = fakeRes()
+    await handleRequest(ctxWith(svc), ROUTE, get(`${ROUTE}/settings/defaults`), res)
+    assert.equal(res.out.status, 200)
+    assert.equal(res.out.body.ok, true)
+    const value = res.out.body.value
+    for (const [group, key] of [
+      ['organize', 'prompt'],
+      ['recall', 'prompt'],
+      ['impression', 'prompt'],
+      ['digest', 'prompt'],
+      ['digest', 'hintPrompt'],
+      ['digest', 'hintFooter'],
+      ['policy', 'prompt'],
+      ['rules', 'prompt'],
+      ['rules', 'deltaPrompt'],
+      ['procedures', 'prompt'],
+      ['turnEnd', 'prompt'],
+    ]) {
+      const text = value[group][key]
+      assert.equal(typeof text, 'string', `${group}.${key} 应给出字符串`)
+      assert.ok(text.trim().length > 0, `${group}.${key} 的内置默认不能为空`)
+    }
+    // 与注入路径用的是同一份常量：策略段就是 POLICY_TEXT。
+    assert.ok(value.policy.prompt.startsWith('## 记忆系统'))
+    assert.ok(value.organize.prompt.includes('整理当前工作区的记忆'))
+    svc.flushSync()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('面板 /settings:POST 可改注入提示词,留空存空串(= 用内置默认)并持久化', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-panel-settings-'))
   const svc = new LocalMemoryService({ storeDir: dir, scopes: { global: true, project: true } })
   try {
@@ -81,14 +115,14 @@ test('面板 /settings:POST 可改注入提示词,留空回退默认并持久化
     assert.equal(res.out.body.value.turnEnd.prompt, '记一条再走。')
     assert.equal(res.out.body.value.rules.prompt, '规则头')
     assert.equal(res.out.body.value.policy.prompt, '## 我的策略')
-    // 没传的通道保持默认
-    assert.ok(res.out.body.value.digest.prompt.length > 0)
+    // 没传的通道保持默认（空串 = 用内置默认）
+    assert.equal(res.out.body.value.digest.prompt, '')
 
-    // 清空 = 回退默认，不能把某条通道的提示词存成空串
+    // 清空 = 存空串，注入时再折成内置默认（设置里要能看出"还在吃默认"）。
     const cleared = fakeRes()
     await handleRequest(ctxWith(svc), ROUTE, post(`${ROUTE}/settings`, { turnEnd: { prompt: '' } }), cleared)
     assert.equal(cleared.out.body.value.turnEnd.prompt, defaultInjectSettings.turnEnd.prompt)
-    assert.ok(cleared.out.body.value.turnEnd.prompt.length > 0)
+    assert.equal(cleared.out.body.value.turnEnd.prompt, '')
 
     svc.flushSync()
     const reopened = new LocalMemoryService({ storeDir: dir, scopes: { global: true, project: true } })

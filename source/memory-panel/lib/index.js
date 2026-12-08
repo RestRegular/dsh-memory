@@ -29,6 +29,10 @@
 // 会把它落成产物里的 `../provider/scope.js`(`lib/panel.js` → `lib/provider/scope.js`),
 // 在源码树里同一路径直接命中 source/memory-local/src —— 测试与真实加载都能解析。
 import { normalizeScopeInput, resolveCurrentScopes, scopeDisplayName, sessionShortId } from '../../memory-local/src/scope.ts'
+// 内置默认提示词（0.60.0）：设置里这些字段默认是空串（= 用默认），面板「填入默认
+// 提示词」按钮需要拿到默认长什么样，所以由服务端把同一份常量发给前端，避免两处
+// 各写一份文案然后慢慢漂移。
+import { BUILTIN_PROMPTS } from '../../memory-local/src/inject-prompts.ts'
 import { readFileSync } from 'node:fs'
 
 
@@ -1391,6 +1395,12 @@ async function handle(ctx, routePath, req, res) {
     if (method === 'GET' && path === '/settings') {
       if (typeof memory.injectSettings !== 'function') throw new ApiError(501, 'NOT_SUPPORTED', 'provider 未提供注入设置接口（请升级 @restregular/dsh-memory）')
       writeJson(res, { ok: true, value: memory.injectSettings() })
+      return
+    }
+    // 0.60.0：设置里的提示词默认存空串，「填入默认提示词」按钮要有一份权威文案。
+    // 与注入路径共用同一份常量（inject-prompts.ts），不会出现"面板填的和实际注入的不一样"。
+    if (method === 'GET' && path === '/settings/defaults') {
+      writeJson(res, { ok: true, value: BUILTIN_PROMPTS })
       return
     }
     if (method === 'POST' && path === '/settings') {

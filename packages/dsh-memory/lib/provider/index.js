@@ -77,7 +77,7 @@ import {
                  
                    
 } from './scope-meta.js'
-import { mergeInjectSettings, normalizeInjectSettings,                     } from './inject-settings.js'
+import { dropBuiltinPrompts, mergeInjectSettings, normalizeInjectSettings,                     } from './inject-settings.js'
 import { buildStats, lexicalScore, recordScore, tokenize, cosine, normalizeInPlace, hasStrongHit } from './scoring.js'
 import { EmbedClient } from './embed.js'
 import { DailyBudget, blendScores, rerank,                                   } from './rerank.js'
@@ -1474,12 +1474,46 @@ export class LocalMemoryService                             {
         if (hookOverride !== undefined) this.hookCfg = resolveHookSettings({ ...this.hookCfg, ...(typeof hookOverride === 'object' && hookOverride !== null ? hookOverride : {}) })
         const merged = mergeInjectSettings(base, parsed)
         if (oldDigestDefault) merged.digest.tokenBudget = base.digest.tokenBudget
-        return merged
+        // 0.60.0：0.45.0~0.59.x 会把内置默认提示词直接铺进 settings.json，升级后
+        // 每个提示词框里都躺着一份"像是自己写的"默认文案。这里做**一次性**迁移：
+        // 只在**逐字节等于内置默认**时折回空串（那种值不可能是用户改出来的），
+        // 真正自定义过的原样保留。迁移过就落一个标记文件 —— 否则用户后来点
+        // 「填入默认提示词」显式写进去的文案，会在下次启动时被当成"没写过"再抹掉。
+        return this.migrateBuiltinPromptsOnce(merged)
       }
     } catch (error) {
       console.warn(`[dsh-memory-local] 忽略损坏的注入设置 ${this.settingsPath}: ${error instanceof Error ? error.message : String(error)}`)
     }
-    return base
+    return dropBuiltinPrompts(base)
+  }
+
+  /**
+   * 一次性迁移标记：`<storeDir>/.prompts-defaulted`。
+   *
+   * 0.60.0 起设置里的提示词默认是空串（= 用内置默认），但老 settings.json 里存的是
+   * 默认文案本身。迁移只在第一次升级时跑一次：跑过就落标记，之后用户显式写入的
+   * 内容（哪怕正好等于内置默认，那是「填入默认提示词」的结果）一律原样保留。
+   * 标记写不出来时按"已迁移"处理并继续，绝不因为迁移失败而拖垮启动。
+   */
+          migrateBuiltinPromptsOnce(settings                )                 {
+    const marker = join(this.cfg.storeDir, '.prompts-defaulted')
+    if (existsSync(marker)) return settings
+    const migrated = dropBuiltinPrompts(settings)
+    // 迁移结果要落回磁盘，否则下次启动读到的还是那批默认文案（标记却已经在了，
+    // 于是再也不会被折回空串）—— 那才是真正的状态不一致。
+    if (migrated !== settings) {
+      try {
+        mkdirSync(this.cfg.storeDir, { recursive: true })
+        writeFileSync(this.settingsPath, `${JSON.stringify(migrated, null, 2)}\n`, 'utf8')
+      } catch (error) {
+        console.warn(`[dsh-memory-local] 无法写回迁移后的注入设置 ${this.settingsPath}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    try {
+      mkdirSync(this.cfg.storeDir, { recursive: true })
+      writeFileSync(marker, `${new Date().toISOString()}\n`, 'utf8')
+    } catch { /* 标记写不出来：本次照常迁移，下次启动会再迁一次（幂等） */ }
+    return migrated
   }
 
   /**
