@@ -14,6 +14,7 @@ import { registerHooks } from 'node:module'
 import { InjectAuditStore, hashAuditText } from '../src/audit.ts'
 import { memorySaveResultIds } from '../src/signals.ts'
 import { defaultInjectSettings } from '../../memory-local/src/inject-settings.ts'
+import { AUTO_INJECTED_PREFIX, markAutoInjected } from '../../memory-local/src/inject-prompts.ts'
 
 const STUB = 'data:text/javascript,' + encodeURIComponent(`
 export function createUserMessage(input) {
@@ -112,9 +113,33 @@ test('pre-step: 可见范围变更 → 统一「记忆权限已更新」通知',
   const decision = await runPreStep(handlers) as { messages: any[] }
   assert.equal(decision.messages.length, 1)
   const text = decision.messages[0]?.content?.[0]?.text ?? ''
+  assert.ok(text.startsWith(`${AUTO_INJECTED_PREFIX}\n【记忆权限已更新】`), '自动注入消息要带统一来源前缀')
+  assert.equal(text.split(AUTO_INJECTED_PREFIX).length - 1, 1, '一条消息只出现一次来源前缀')
   assert.ok(text.includes('【记忆权限已更新】'))
   assert.ok(text.includes('session:s1'))
   assert.ok(text.includes('普通限制'))
+})
+
+test('0.60.2: 系统提示三个常驻段与上下文消息都带统一来源前缀', async () => {
+  const rule = { ...record('rule-1', '发布前必须检查凭据', ['release']), kind: 'rule' }
+  const { handlers, sections } = setup({
+    listSync: (query) => (query as { kind?: string }).kind === 'rule'
+      ? [rule]
+      : (query as { kind?: string }).kind === 'procedure' ? [record('local-proc', '本仓库发布流程', [])] : [],
+    search: async () => [{ record: record('mem-1', '发布前先检查 devcred 凭据', ['release']), score: 0.9 }],
+  })
+  const agent = { session: { id: 's1', header: { cwd: 'D:/repo' } } }
+  const decision = await runPreStep(handlers) as { messages: any[] }
+  const messageText = decision.messages[0]?.content?.[0]?.text ?? ''
+  assert.ok(messageText.startsWith(`${AUTO_INJECTED_PREFIX}\n`), '上下文消息带统一来源前缀')
+  assert.equal(messageText.split(AUTO_INJECTED_PREFIX).length - 1, 1, '多条 part 拼成一条消息也只加一次前缀')
+  for (const name of ['memory:policy', 'memory:rules', 'memory:procedures']) {
+    const section = sections.find((entry) => entry.name === name)
+    assert.ok(section, `缺少系统提示段 ${name}`)
+    const text = section.text({ agent }) as string
+    assert.equal(text, markAutoInjected(text.replace(`${AUTO_INJECTED_PREFIX}\n`, '')), `${name} 应恰好带一次前缀`)
+    assert.ok(text.startsWith(`${AUTO_INJECTED_PREFIX}\n`), `${name} 应以统一来源前缀开头`)
+  }
 })
 
 test('pre-step: 授权变更（授予 + 撤销）→ 注入变更与当前授权', async () => {
@@ -736,12 +761,13 @@ test('轮末提醒:注入的是设置里的提示词,审计记的是实际注入
   assert.equal(decision.messages.length, 1, '轮末提醒应该追加一条消息')
   const text = decision.messages[0].content[0].text
   assert.ok(text.includes(prompt), `注入的应是设置里的提示词，实际：${text}`)
+  assert.equal(text, markAutoInjected(prompt), '轮末提醒也带统一来源前缀')
   assert.ok(!text.includes('先 memory_save 记一条再继续'), '不应再注入内置默认文案')
 
   const nudge = attached.current!.list().find((entry) => entry.channel === 'nudge' && entry.kind === 'evaluation')
   assert.ok(nudge)
-  assert.equal(nudge!.delivery?.textChars, prompt.length, '审计的字数应是生效文本的长度')
-  assert.equal(nudge!.delivery?.textHash, hashAuditText(prompt), '审计的哈希应是生效文本的哈希')
+  assert.equal(nudge!.delivery?.textChars, markAutoInjected(prompt).length, '审计的字数应是实际注入文本的长度')
+  assert.equal(nudge!.delivery?.textHash, hashAuditText(markAutoInjected(prompt)), '审计的哈希应是实际注入文本的哈希')
 })
 
 test('轮末提醒:设置里留空时回退内置默认文案', async () => {
@@ -834,12 +860,12 @@ test('策略段:系统提示用的是设置里的提示词,审计记生效文本
 
   const policySection = sections.find((section) => section.name === 'memory:policy')
   assert.ok(policySection, '系统提示里应有策略段')
-  assert.equal(policySection.text(), prompt)
+  assert.equal(policySection.text(), markAutoInjected(prompt))
 
   const policy = attached.current!.list().find((entry) => entry.channel === 'policy')
   assert.ok(policy)
-  assert.equal(policy!.delivery?.textChars, prompt.length)
-  assert.equal(policy!.delivery?.textHash, hashAuditText(prompt))
+  assert.equal(policy!.delivery?.textChars, markAutoInjected(prompt).length)
+  assert.equal(policy!.delivery?.textHash, hashAuditText(markAutoInjected(prompt)))
 })
 
 test('召回块:系统注入的是设置里的表头(长文形态与印象形态各用各的)', async () => {
@@ -857,7 +883,7 @@ test('召回块:系统注入的是设置里的表头(长文形态与印象形态
   const plainDecision = await runPreStep(plain.handlers) as { messages: any[] }
   assert.equal(plainDecision.messages.length, 1)
   const plainText = plainDecision.messages[0].content[0].text
-  assert.ok(plainText.startsWith(plainPrompt), `召回块表头应来自设置，实际：${plainText.slice(0, 60)}`)
+  assert.ok(plainText.startsWith(`${AUTO_INJECTED_PREFIX}\n${plainPrompt}`), `召回块表头应来自设置，实际：${plainText.slice(0, 60)}`)
 
   // 印象形态:用 impression.prompt，不能被 recall.prompt 顶掉。
   const impressionPrompt = '自定义印象头：'
@@ -870,5 +896,5 @@ test('召回块:系统注入的是设置里的表头(长文形态与印象形态
   })
   const impressionDecision = await runPreStep(impression.handlers) as { messages: any[] }
   const impressionText = impressionDecision.messages[0].content[0].text
-  assert.ok(impressionText.startsWith(impressionPrompt), `印象形态表头应来自 impression.prompt，实际：${impressionText.slice(0, 60)}`)
+  assert.ok(impressionText.startsWith(`${AUTO_INJECTED_PREFIX}\n${impressionPrompt}`), `印象形态表头应来自 impression.prompt，实际：${impressionText.slice(0, 60)}`)
 })

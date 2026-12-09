@@ -75,7 +75,7 @@ import {
                       
 } from './signals.js'
 import { normalizeInjectSettings,                     } from '../provider/inject-settings.js'
-import { DEFAULT_TURN_END_PROMPT, resolvePrompt } from '../provider/inject-prompts.js'
+import { DEFAULT_TURN_END_PROMPT, markAutoInjected, resolvePrompt } from '../provider/inject-prompts.js'
 import { canonicalWorkspacePath } from '../provider/scope.js'
 
                                      
@@ -904,7 +904,8 @@ export function apply(ctx         , config                     = {}) {
       systemPrompt.section({
         name: 'memory:policy',
         order: 650,
-        text: () => (enabled && settingsOf().policy.enabled ? policyText() : ''),
+        // 0.60.2：交给宿主的系统提示段统一带来源标记（下面两个 section 同口径）。
+        text: () => (enabled && settingsOf().policy.enabled ? markAutoInjected(policyText()) : ''),
       })
       systemPrompt.section({
         name: 'memory:rules',
@@ -919,12 +920,12 @@ export function apply(ctx         , config                     = {}) {
           const cached = sessionId === undefined ? undefined : rulesCache.get(sessionId)
           // pre-step 已经算过同一份渲染时直接复用：审计与系统提示必须是同一份文本。
           if (cached !== undefined && started !== undefined && cached.at >= started && sameScopes(cached.scopes, scopes)) {
-            return cached.render.text
+            return markAutoInjected(cached.render.text)
           }
           const rendered = renderRulesFor(memory, scopes, settingsOf().rules, context?.agent)
           if (!rendered.ok) return ''
           if (sessionId !== undefined) rulesCache.set(sessionId, { at: Date.now(), scopes, render: rendered.render })
-          return rendered.render.text
+          return markAutoInjected(rendered.render.text)
         },
       })
       systemPrompt.section({
@@ -953,7 +954,7 @@ export function apply(ctx         , config                     = {}) {
             ...(sessionId !== undefined && procedureTools.has(sessionId) ? { tools: procedureTools.get(sessionId) } : {}),
             projectScopes: scopes.filter((scope) => scope.startsWith('project:')),
           })
-          return rendered?.text ?? ''
+          return markAutoInjected(rendered?.text ?? '')
         },
       })
       systemPromptReady = true
@@ -1109,9 +1110,11 @@ export function apply(ctx         , config                     = {}) {
       })
       parts.push(noticeText)
       messageChannels.add('policy')
+      const injectedNotice = markAutoInjected(noticeText)
       stage(auditBase('policy', {
         kind: 'evaluation', stage: 'rendered', outcome: 'success', reasonCode: 'permission_changed',
-        delivery: { status: 'unknown', appended: null, textChars: noticeText.length, textHash: hashAuditText(noticeText) },
+        // 审计记的是这段文本**带前缀进入上下文**后的形态（整条消息的 delivery 另记一次）。
+        delivery: { status: 'unknown', appended: null, textChars: injectedNotice.length, textHash: hashAuditText(injectedNotice) },
       }))
     }
 
@@ -1184,13 +1187,15 @@ export function apply(ctx         , config                     = {}) {
         stage(auditBase('nudge', { kind: 'evaluation', stage: 'skipped', outcome: 'skipped', reasonCode: 'disabled' }))
       } else if (pendingNudge) {
         pendingNudge = false
-        // 审计必须记**实际注入**的那份文本：提示词可改后，哈希内置常量就不再等价。
+        // 审计必须记**实际注入**的那份文本：提示词可改后，哈希内置常量就不再等价，
+        // 0.60.2 起还带着统一来源前缀；parts 里保持纯文本，避免最终出口重复包一层。
         const text = nudgeText()
         parts.push(text)
         messageChannels.add('nudge')
+        const injected = markAutoInjected(text)
         stage(auditBase('nudge', {
           kind: 'evaluation', stage: 'rendered', outcome: 'success', reasonCode: 'turn_end',
-          delivery: { status: 'unknown', appended: null, textChars: text.length, textHash: hashAuditText(text) },
+          delivery: { status: 'unknown', appended: null, textChars: injected.length, textHash: hashAuditText(injected) },
         }))
       } else {
         stage(auditBase('nudge', { kind: 'evaluation', stage: 'skipped', outcome: 'skipped', reasonCode: 'not_due' }))
@@ -1285,6 +1290,8 @@ export function apply(ctx         , config                     = {}) {
           const rulesStats = rendered.render.stats
           const rulesOutcome = rulesStats.candidates === 0 ? 'skipped' : rulesStats.injected === 0 ? 'partial' : 'success'
           const rulesReason = rulesStats.candidates === 0 ? 'no_candidates' : rulesStats.injected === 0 ? 'all_omitted' : 'system_prompt_shared_render'
+          // 审计记「这段规则进系统提示时的形态」：与 section 回调同一份带前缀文本。
+          const injectedRules = markAutoInjected(rendered.render.text)
           stage(auditBase('rules', {
             kind: 'evaluation', stage: 'rendered', outcome: rulesOutcome, reasonCode: rulesReason,
             scopes: promptScopes,
@@ -1306,7 +1313,7 @@ export function apply(ctx         , config                     = {}) {
               injectedIds: rulesStats.injectedIds,
               omittedIds: rulesStats.omittedIds,
             },
-            delivery: { status: 'unknown', appended: null, textChars: rendered.render.text.length, textHash: hashAuditText(rendered.render.text) },
+            delivery: { status: 'unknown', appended: null, textChars: injectedRules.length, textHash: hashAuditText(injectedRules) },
           }))
         }
       }
@@ -1316,7 +1323,7 @@ export function apply(ctx         , config                     = {}) {
     if (step === 1) {
       if (settings.policy.enabled) {
         // 策略段现在可改：审计记生效文本，不记内置常量。
-        const text = policyText()
+        const text = markAutoInjected(policyText())
         stage(auditBase('policy', {
           kind: 'evaluation', stage: 'system_prompt', outcome: 'success', reasonCode: 'constant_text',
           delivery: { status: 'unknown', appended: null, textChars: text.length, textHash: hashAuditText(text) },
@@ -1430,7 +1437,11 @@ export function apply(ctx         , config                     = {}) {
       }
     }
 
-    const text = parts.join('\n\n')
+    // 0.60.2：所有自动注入的上下文消息在**唯一出口**统一包一次来源标记。
+    // parts 里各通道仍保持纯文本（renderDigest / renderRecallBlock / 规则增量 /
+    // 权限通知都是纯函数，还被历史解析与会话级 lastText 去重共用），前缀只加在
+    // 真正交给宿主的整条消息上，所以一条消息里有几段内容也只出现一次。
+    const text = markAutoInjected(parts.join('\n\n'))
     const channels = [...messageChannels]
     const writeDelivery = (status                                                                      , appended                , suppressedBy                                  )       => {
       for (const entry of staged) audit.record(entry)

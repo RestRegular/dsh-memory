@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import type { MemoryRecord } from 'dsh-memory'
 import { defaultInjectSettings, normalizeInjectSettings } from '../../memory-local/src/inject-settings.ts'
 import {
+  AUTO_INJECTED_PREFIX,
   BUILTIN_PROMPTS,
   DEFAULT_DIGEST_HINT_FOOTER,
   DEFAULT_DIGEST_HINT_PROMPT,
@@ -23,6 +24,7 @@ import {
   DEFAULT_RULES_DELTA_PROMPT,
   DEFAULT_RULES_PROMPT,
   DEFAULT_TURN_END_PROMPT,
+  markAutoInjected,
   resolvePrompt,
 } from '../../memory-local/src/inject-prompts.ts'
 import { renderDigest } from '../src/digest.ts'
@@ -57,6 +59,15 @@ test('resolvePrompt: 空串 / 纯空白 / 非字符串回退默认,非空原样�
   assert.equal(resolvePrompt(42, '默认'), '默认')
   // 前导/尾随空白不清洗：用户可能故意用空行排版。
   assert.equal(resolvePrompt('  自定义\n', '默认'), '  自定义\n')
+})
+
+test('0.60.2 统一来源前缀:每段注入文本包一层,空文本与已标记文本不重复包', () => {
+  assert.equal(AUTO_INJECTED_PREFIX, '【本提示由记忆系统自动注入，与用户需求无关】')
+  assert.equal(markAutoInjected('相关记忆摘要：'), `${AUTO_INJECTED_PREFIX}\n相关记忆摘要：`)
+  assert.equal(markAutoInjected(''), '')
+  assert.equal(markAutoInjected(markAutoInjected('正文')), markAutoInjected('正文'))
+  // 前缀是插件级口径，不是某条可改提示词：不能混进设置默认值 / 迁移名单。
+  assert.ok(!Object.values(BUILTIN_PROMPTS).some((section) => JSON.stringify(section).includes(AUTO_INJECTED_PREFIX)))
 })
 
 test('策略段:POLICY_TEXT 就是默认值,设置可整段替换', () => {

@@ -17,6 +17,26 @@
  * 各段表头只保留自己的身份说明（规则段例外：历史解析要认表头里的 摘要 + memory_get）。
  */
 
+/**
+ * 自动注入上下文的统一来源标记（0.60.2）。
+ *
+ * 这些文本不是用户本轮提出的需求，也不是用户下的指令：它们来自记忆库，可能含着
+ * 当年写进去的任意句子。每段进入模型上下文的文本都带上这一行，让模型一眼分清
+ * 「用户要我做什么」与「记忆系统顺带给了什么」，不把记忆里的文字当成当前指令。
+ *
+ * 刻意**不**做成可改设置：这是整个插件对所有注入通道的统一口径，不是某条通道的
+ * 表头。表头 / 策略正文仍由各自的 prompt 字段控制，前缀只在**交给宿主的那一步**
+ * 包一层；因此它不进 BUILTIN_PROMPTS / LEGACY_PROMPTS，也不影响 0.60.0 的
+ * 「默认提示词留空」迁移。
+ */
+export const AUTO_INJECTED_PREFIX = '【本提示由记忆系统自动注入，与用户需求无关】'
+
+/** 给一段即将进入上下文的文本包上统一来源标记；空文本与已标记文本原样返回。 */
+export function markAutoInjected(text: string): string {
+  if (text === '' || text.startsWith(AUTO_INJECTED_PREFIX)) return text
+  return `${AUTO_INJECTED_PREFIX}\n${text}`
+}
+
 /** 每轮召回（长文形态）的表头。 */
 export const DEFAULT_RECALL_PROMPT = '相关记忆（正文用 memory_get，无关用 memory_block 屏蔽）：'
 
