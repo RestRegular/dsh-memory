@@ -707,6 +707,26 @@ export class MemoryStore {
   }
 
   /**
+   * 从内存里彻底移除一个作用域（0.61.1）。只用于合并后的空源域：其内容已并入目标域、
+   * 磁盘文件由 flush 删除，这里把残留的空 ScopeStore 也从清单里摘掉，否则面板目录
+   * 仍会列出一个「有行但 0 条」的幽灵作用域。`global` 不允许移除。
+   */
+  dropScope(scope             )       {
+    if (scope === 'global') return
+    const s = this.scopes.get(scope)
+    if (s === undefined) return
+    if (s.records.size > 0 || s.upserts.size > 0) return // 有数据不硬删,避免误伤
+    // 先删磁盘文件再摘内存对象:一旦从 map 移除,flush 就不再遍历它,
+    // 它的删除增量永远写不到盘,下次启动 loadDiscovered 又会把幽灵域读回来。
+    s.removeFiles()
+    s.vectors.clear()
+    s.embedPending.clear()
+    this.scopes.delete(scope)
+    this.loaded.delete(scope)
+    this.fileNames.delete(scope)
+  }
+
+  /**
    * Eagerly load every scope that has data on disk and return the scope keys.
    *
    * Scopes are otherwise created lazily, so a long-lived process only knows the
