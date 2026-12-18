@@ -2,6 +2,23 @@
 
 本项目的版本记录。安装 id 与 npm 版本一一对应。
 
+## 0.61.1 — 修掉「两个 project:rio-mem」：别名被套上 `project:` 前缀造出的幽灵作用域
+
+- **问题**：项目作用域的身份是 `project:<绝对路径>`，别名只管显示。但代码把任何非空
+  `project:<值>` 都当合法项目键 —— 模型把项目别名 `rio-mem` 套成 `project:rio-mem` 写入后，
+  落了一个**幽灵作用域**：它的键是相对名 `project:rio-mem`，显示名恰好也叫
+  `project:rio-mem`，与真实域 `project:D:\repositories\rio-mem`（别名 `rio-mem`）在面板 /
+  作用域目录里撞成两行同名。记忆与授权分裂到两个域，读写互相看不到。
+- **修法**：
+  - `canonicalScope` 对 `project:<非绝对路径>` 先按别名、再按 `projectScopeIdentity` 折叠回
+    真实项目键 —— 写入 / 检索 / 授权申请所有路径统一收敛，不再造新幽灵域。
+  - `reconcileScopes` 把别名型幽灵域与真实域归到同一 identity 组并合并；`MemoryStore.dropScope`
+    在搬空后**连磁盘文件一起删**再从内存清单摘除（否则 flush 不再遍历它，文件残留、下次
+    启动又读回来，面板仍显示一条 0 条的幽灵行）。
+- **回归守卫**：`scope-path-variants` 新增两例 —— `project:<别名>` 写入落在真实键、不追加幽灵域；
+  reconcile 后幽灵文件删除、目录只剩真实项目域。本机幽灵域（1 条）已合并回真实域（23→24 条），
+  原文件备份在 `D:\repositories\_rio_mem_scope_backup_20261219`。
+
 ## 0.60.2 — 自动注入上下文统一加「与用户需求无关」来源前缀
 
 - **所有插件自动注入的默认上下文都带同一行来源标记**：`【本提示由记忆系统自动注入，与用户需求无关】`。

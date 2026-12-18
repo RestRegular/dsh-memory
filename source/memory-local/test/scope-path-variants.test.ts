@@ -15,7 +15,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LocalMemoryService } from '../src/index.ts'
@@ -156,6 +156,60 @@ test('discoverScopes 会顺带合并(面板 / memory_list 这么发现作用域)
     assert.ok(found.includes(WIN), '规范键出现在发现结果里')
     assert.equal(svc.store.peek(WIN)?.records.size, 1)
     assert.equal(existsSync(projectFile(dir, WIN_VARIANT)), false)
+  } finally {
+    svc.flushSync()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------- 0.61.1 别名被套 project: 前缀的幽灵域
+
+const GHOST = 'project:rio-mem'
+const REAL = 'project:D:\\repositories\\rio-mem'
+
+function seedAliasGhost(dir: string) {
+  // scopes.json:真实项目域的别名是 rio-mem（与事故现场一致）
+  writeFileSync(
+    join(dir, 'scopes.json'),
+    JSON.stringify({ [REAL]: { name: 'rio-mem', updatedAt: Date.now() } }, null, 2),
+  )
+  const seed = new MemoryStore(dir)
+  seed.save({ scope: GHOST, kind: 'note', content: '幽灵域里的一条' }, { importance: 0.5, source: { origin: 'explicit' } })
+  seed.save({ scope: REAL, kind: 'note', content: '真实域里的一条' }, { importance: 0.5, source: { origin: 'explicit' } })
+  seed.close()
+}
+
+test('canonicalScope: project:<别名> 折叠回真实项目键,不再造幽灵域', async () => {
+  const dir = tempDir()
+  seedAliasGhost(dir)
+  const svc = new LocalMemoryService({ storeDir: dir, scopes: { global: true, project: true } })
+  try {
+    const saved = await svc.save({ scope: GHOST, kind: 'note', content: '用别名套 project: 写入' })
+    assert.equal(saved.scope, REAL, 'project:rio-mem 必须落到真实项目键')
+    // seed 的真实域 1 条 + 本次折叠写入 1 条;幽灵域那 1 条不在真实域里(待 reconcile 合并)
+    assert.equal((await svc.list({ scope: GHOST })).length, 2, '读别名套前缀也命中真实域')
+    // 新记录必须落在真实域,不能写进幽灵域(幽灵域仍只有 seed 的那 1 条)
+    assert.equal(svc.store.peek(GHOST)?.records.size, 1, '不得往 project:rio-mem 幽灵域追加新记录')
+  } finally {
+    svc.flushSync()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('reconcileScopes: 别名型幽灵域并回真实项目键,面板不再出现两个 project:rio-mem', async () => {
+  const dir = tempDir()
+  seedAliasGhost(dir)
+  assert.ok(existsSync(projectFile(dir, GHOST)), 'precondition: 幽灵域文件在')
+  const svc = new LocalMemoryService({ storeDir: dir, scopes: { global: true, project: true } })
+  try {
+    const { merged } = svc.reconcileScopes()
+    assert.equal(merged, 1, '合并掉一个别名型幽灵域')
+    assert.equal(svc.store.peek(REAL)?.records.size, 2, '记录都并进真实域')
+    assert.equal(svc.store.peek(GHOST)?.records.size ?? 0, 0, '幽灵域不再有记录')
+    assert.equal(existsSync(projectFile(dir, GHOST)), false, '幽灵域文件被删掉')
+    // 目录里不再有两行同名 project:rio-mem
+    const projectScopes = svc.discoverScopes().filter((s) => s.startsWith('project:'))
+    assert.deepEqual(projectScopes, [REAL])
   } finally {
     svc.flushSync()
     rmSync(dir, { recursive: true, force: true })

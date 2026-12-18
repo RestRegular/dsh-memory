@@ -318,6 +318,16 @@ const DRIVE_PATH = /^[A-Za-z]:[\\/]/u
 const POSIX_ABSOLUTE = /^\//u
 
 /**
+ * 项目键的值是否是绝对路径。项目作用域的身份是 `project:<工作区绝对路径>`；
+ * 相对名 / 别名 / 'fixed' 这类配置占位不是工作区，不能落成独立 project scope。
+ * 用于把 `project:<别名>` 这类历史幽灵键折叠回真实项目域（0.61.1）。
+ */
+export function isAbsoluteWorkspacePath(value: string): boolean {
+  const trimmed = value.trim()
+  return WINDOWS_ABSOLUTE.test(trimmed) || POSIX_ABSOLUTE.test(trimmed)
+}
+
+/**
  * 项目作用域里的**路径规范形**:同一个目录只允许一种写法。
  *
  * 为什么需要:Windows 上 `D:/repositories/dsh-memory` 与 `D:\repositories\dsh-memory`

@@ -19,6 +19,7 @@ import { resolveTimeWindow, withinTimeWindow } from './time-filter.ts'
 import {
   canonicalWorkspacePath,
   defaultScopeDescription,
+  isAbsoluteWorkspacePath,
   isCustomScope,
   normalizeScopeInput,
   normalizeScopeKey,
@@ -4840,7 +4841,25 @@ export class LocalMemoryService implements MemoryServiceApi {
     if (scope.startsWith('project:')) {
       const path = scope.slice('project:'.length)
       if (path === '') return scope
-      const canonical = canonicalWorkspacePath(path)
+      const canonicalPath = canonicalWorkspacePath(path)
+      // 0.61.1：项目键的值**必须是绝对路径**。相对名/别名不是工作区，历史上
+      // `project:rio-mem`（把项目别名套上 project: 前缀）被当成合法键落盘，
+      // 显示名恰好与真实项目 `project:D:\repositories\rio-mem`（别名 rio-mem）
+      // 撞成两个「project:rio-mem」，授权/记忆分裂到两个域。这里把这类值折叠回
+      // 真实项目键：优先按别名找到的项目域，否则按 projectScopeIdentity 找到的
+      // 既有绝对路径项目域；都找不到才保留原值（相对路径配置也会走这条路）。
+      if (!isAbsoluteWorkspacePath(canonicalPath)) {
+        const byAlias = this.names.scopeOf(path)
+        if (byAlias !== undefined && scopeKind(byAlias) === 'project') return byAlias as MemoryScope
+        const identity = projectScopeIdentity(canonicalPath)
+        if (identity !== canonicalPath) {
+          for (const existing of this.knownScopes()) {
+            if (!existing.startsWith('project:')) continue
+            if (projectScopeIdentity(existing.slice('project:'.length)) === identity) return existing
+          }
+        }
+      }
+      const canonical = canonicalPath
       return (canonical === path ? scope : `project:${canonical}`) as MemoryScope
     }
     // 0.26.0:展示形式 `custom:<名字>` 与裸名是同一个作用域。旧数据(grants / visibility /
@@ -5082,31 +5101,38 @@ export class LocalMemoryService implements MemoryServiceApi {
         // 发现失败:清单少几个,不影响读写
       }
     }
-    const groups = new Map<string, { scope: MemoryScope; store: ScopeStore; records: number }[]>()
+    const groups = new Map<string, { scope: MemoryScope; store: ScopeStore; records: number; canonicalTarget: MemoryScope }[]>()
     for (const store of this.store.allScopes()) {
       if (!store.scope.startsWith('project:')) continue
       const path = store.scope.slice('project:'.length)
       if (path === '') continue
-      const identity = projectScopeIdentity(path)
+      // 0.61.1：别名型幽灵键 `project:<别名>`(值不是绝对路径)解析到别名指向的真实
+      // 项目域，用那个真实路径参与 identity 分组，才会和真实域并到一起。
+      let targetPath = canonicalWorkspacePath(path)
+      if (!isAbsoluteWorkspacePath(targetPath)) {
+        const byAlias = this.names.scopeOf(path)
+        if (byAlias !== undefined && byAlias.startsWith('project:')) {
+          targetPath = canonicalWorkspacePath(byAlias.slice('project:'.length))
+        }
+      }
+      const canonicalTarget = `project:${targetPath}` as MemoryScope
+      const identity = projectScopeIdentity(targetPath)
       const list = groups.get(identity)
-      const entry = { scope: store.scope, store, records: store.records.size }
+      const entry = { scope: store.scope, store, records: store.records.size, canonicalTarget }
       if (list === undefined) groups.set(identity, [entry])
       else list.push(entry)
     }
     let merged = 0
     for (const list of groups.values()) {
-      const canonicalOf = (scope: MemoryScope): MemoryScope =>
-        `project:${canonicalWorkspacePath(scope.slice('project:'.length))}` as MemoryScope
-      // 1) 写法已经规范的优先 2) 记录多的 3) 键名字典序(稳定,避免每次合并目标漂移)
+      // 1) 写法已经规范(键 == 目标)的优先 2) 记录多的 3) 键名字典序(稳定,避免目标漂移)
+      // 幽灵键 `project:rio-mem` 的 canonicalTarget 是真实绝对路径，永远排在真实域之后。
       list.sort((a, b) =>
-        Number(canonicalOf(b.scope) === b.scope) - Number(canonicalOf(a.scope) === a.scope)
+        Number(b.scope === b.canonicalTarget) - Number(a.scope === a.canonicalTarget)
         || b.records - a.records
         || a.scope.localeCompare(b.scope))
-      const targetScope = list[0]!.scope
+      const finalTarget = list[0]!.canonicalTarget
       // 只有变体存在时(用 path 参数写进来的记忆,会话还没写过那个目录)也要**改名**:
       // 会话读的是规范键,不改名等于这份记忆永远看不见。改名后 records 一条不少。
-      const canonicalTarget = canonicalOf(targetScope)
-      const finalTarget = canonicalTarget === targetScope ? targetScope : canonicalTarget
       const sources = list.filter((entry) => entry.scope !== finalTarget)
       if (sources.length === 0) continue
       const targetStore = this.store.scope(finalTarget)
@@ -5134,6 +5160,9 @@ export class LocalMemoryService implements MemoryServiceApi {
             }
           }
         }
+        // 0.61.1：把搬空的源域从内存清单里摘掉,否则面板目录仍显示一个 0 条的
+        // 幽灵作用域(磁盘文件已由随后的 flush 删除)。
+        this.store.dropScope(source.scope)
         merged += 1
       }
     }
