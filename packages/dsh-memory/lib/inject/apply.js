@@ -595,11 +595,11 @@ export function apply(ctx         , config                     = {}) {
   )                       => {
     const known = sessionAutoScopes.get(sessionId)
     if (known !== undefined) return known
-    let resolved                      
+    let scopes
     try {
-      resolved = memory?.resolveReadScopes?.({ session })                        
-    } catch { resolved = undefined }
-    const scopes = autoRecallScopes(resolved ?? fallback)
+      const agent = { session }
+      scopes = autoRecallScopes(memory?.resolveReadScopes?.(agent) ?? fallback, memory?.defaultScopes?.(agent))
+    } catch { return undefined }
     if (scopes !== undefined) sessionAutoScopes.set(sessionId, scopes)
     return scopes
   }
@@ -938,7 +938,9 @@ export function apply(ctx         , config                     = {}) {
           const scopes = promptScopesFor(memory, context?.agent)
           const sessionId = sessionIdOf(context?.agent)
           let records                 = []
+          let current
           try {
+            current = memory.defaultScopes?.(context?.agent)
             records = memory.listSync({
               scopes: [...scopes],
               kind: 'procedure',
@@ -952,7 +954,7 @@ export function apply(ctx         , config                     = {}) {
           const rendered = renderProcedureIndex(records, settingsOf().procedures, {
             ...(sessionId !== undefined && procedureQuery.has(sessionId) ? { query: procedureQuery.get(sessionId) } : {}),
             ...(sessionId !== undefined && procedureTools.has(sessionId) ? { tools: procedureTools.get(sessionId) } : {}),
-            projectScopes: scopes.filter((scope) => scope.startsWith('project:')),
+            projectScopes: scopes.filter(scope => scope.startsWith('project:') && (!current || current.includes(scope))),
           })
           return markAutoInjected(rendered?.text ?? '')
         },
@@ -1033,11 +1035,16 @@ export function apply(ctx         , config                     = {}) {
         permissions: (Array.isArray(grant.permissions) ? grant.permissions : [])
           .filter((permission)                                 => permission === 'read' || permission === 'write'),
       }))
-    if (sessionId !== undefined && scopes !== undefined) sessionScopes.set(sessionId, [...scopes])
     let autoScopes                      
-    try { autoScopes = autoRecallScopes(memory.resolveReadScopes?.(agent)                        ) } catch { autoScopes = undefined }
-    if (autoScopes === undefined) autoScopes = autoRecallScopes(scopes)
-    if (sessionId !== undefined && autoScopes !== undefined) sessionAutoScopes.set(sessionId, [...autoScopes])
+    try {
+      autoScopes = autoRecallScopes(memory.resolveReadScopes?.(agent) ?? scopes, memory.defaultScopes?.(agent))
+    } catch { /* 无法确认归属时跳过本次行为召回。 */ }
+    if (sessionId !== undefined) {
+      if (scopes) sessionScopes.set(sessionId, [...scopes])
+      else sessionScopes.delete(sessionId)
+      if (autoScopes) sessionAutoScopes.set(sessionId, [...autoScopes])
+      else sessionAutoScopes.delete(sessionId)
+    }
     const exclude = excludedIds(memory, scopes)
     const excludeAuto = excludedIds(memory, autoScopes)
     const signal = sessionId === undefined ? undefined : signals.take(sessionId)

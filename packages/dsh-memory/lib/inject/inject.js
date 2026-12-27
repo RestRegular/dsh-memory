@@ -54,6 +54,7 @@ export const defaultInjectConfig               = {
                                                                     
  
 
+
 /** 宿主里"按会话 id 找 live session"的那一小部分能力(拿不到就不做父会话召回)。 */
                                   
                            
@@ -83,9 +84,10 @@ export function normalizeExtraScopes(raw                   , warn               
  * 或 fork 父会话);但行为信号触发的自动召回只认这三个标准范围,不把额外自定义
  * 作用域 / 父会话一起搜进来。没有可用范围时返回 undefined,调用方跳过自动召回。
  */
-export function autoRecallScopes(scopes                               )                       {
+export function autoRecallScopes(scopes                               , defaults                    )                       {
   if (scopes === undefined) return undefined
-  const out = scopes.filter((scope) =>
+  // project: 也可能是显式绑定的其他工作区或目录。只取已授权范围与当前基础集合的交集。
+  const out = scopes.filter(scope => defaults ? defaults.includes(scope) :
     scope === 'global' || scope.startsWith('session:') || scope.startsWith('project:'))
   return out.length > 0 ? out : undefined
 }

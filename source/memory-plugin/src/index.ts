@@ -31,7 +31,7 @@ export const name = 'dsh-memory'
  * 独立开关,现在由小节里的 enabled / defaultScope 表达。
  */
 export interface MemoryPluginConfig extends MemoryLocalConfig {
-  /** 模型工具:defaultScope('global' | 'project')与 projectScope(默认 project:<cwd>)。 */
+  /** 模型工具：defaultScope 和无工作区/目录时的兜底 projectScope。 */
   tools?: ToolMemoryConfig
   /** 自动召回注入。 */
   inject?: MemoryInjectConfig

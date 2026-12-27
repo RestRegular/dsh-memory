@@ -4082,7 +4082,7 @@ test('会话记忆视图的记录页：显示已屏蔽 才列出屏蔽项，解�
           ? { removed: [{ level: 'workspace', removed: 1 }] }
           : {
               session: 's1',
-              workspace: 'project:C:/demo',
+              workspace: 'project:workspace:P',
               scopes: [{ scope: 'project:C:/demo', label: 'project:演示', records: 2, blocked: false }],
               records: shown
                 ? [
@@ -4137,6 +4137,7 @@ test('会话记忆视图的记录页：显示已屏蔽 才列出屏蔽项，解�
     assert.equal((post!.body as Record<string, unknown>).restore, true)
     assert.equal((post!.body as Record<string, unknown>).level, 'workspace')
     assert.equal((post!.body as Record<string, unknown>).session, 's1')
+    assert.equal((post!.body as Record<string, unknown>).workspace, 'project:workspace:P')
     assert.equal((post!.body as Record<string, unknown>).id, 'blk-1', '按屏蔽 id 精确解除')
     hooks.resetAll()
   } finally {
@@ -4699,6 +4700,9 @@ test('0.41.0 workspaceCreateTarget：有 workspaceId 直接用，没 id 按 cwd 
     await target(ctx, { workspaceId: '', path: 'D:/work/proj' }),
     { workspaceId: 'ws-m' },
   )
+  const items = ['P', 'Q'].map(workspaceId => ({ workspaceId, path: '/repo' }))
+  const shared = { get: () => ({ list: { getSnapshot: () => ({ items }) } }) }
+  assert.equal(await target(shared, '/repo'), undefined, '无 ID 时拒绝猜测同主目录的归属')
   assert.deepEqual(await target({ get: () => undefined }, 'D:/fallback'), { cwd: 'D:/fallback' })
 })
 
@@ -4733,6 +4737,11 @@ test('0.41.0 startOrganizeSession：create → openSession → prompt 发送开�
   assert.equal(parts[0]!.type, 'text')
   assert.ok(parts[0]!.text.includes('整理当前工作区的记忆'), '首条消息是整理提示词')
   assert.equal(sent[0]![1], 'queue')
+  const failed = { get: (name: string) => name === 'sessions' ? {
+    create: async () => ({ ok: false, error: { code: 'session/workspace-attach-failed', details: { sessionId: 'new-1' } } }),
+  } : ctx.get(name) }
+  await assert.rejects(start(failed, { workspaceId: 'ws-1' }), /create session failed/)
+  assert.deepEqual(opened, ['new-1'], '挂接失败不得在未分组会话发整理指令')
 })
 
 test('记录卡:展开后「修正自」的完整 id 列在自身 id 下面,点一下就复制(一修多也逐个列)', async () => {

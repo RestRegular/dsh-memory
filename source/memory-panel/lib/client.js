@@ -6248,6 +6248,7 @@ window.__ModuleLoader__.load({
      */
     function SessionRecordsTab({ sessionId }) {
       const [records, setRecords] = React.useState([])
+      const [workspace, setWorkspace] = React.useState('')
       const [scopes, setScopes] = React.useState([])
       const [blockedCount, setBlockedCount] = React.useState(0)
       const [showBlocked, setShowBlocked] = React.useState(false)
@@ -6268,6 +6269,7 @@ window.__ModuleLoader__.load({
           const params = new URLSearchParams({ session: sessionId })
           if (wantBlocked) params.set('blocked', '1')
           const value = await api(`session-records?${params}`)
+          setWorkspace(value.workspace ?? '')
           setRecords(Array.isArray(value.records) ? value.records : [])
           setScopes(Array.isArray(value.scopes) ? value.scopes : [])
           setBlockedCount(Number(value.blockedCount) || 0)
@@ -6282,12 +6284,11 @@ window.__ModuleLoader__.load({
        * 解除一条屏蔽。
        *
        * 走 /blocks 的 restore 分支：层级与 key 都显式给（会话级 = 会话 id，
-       * 工作区级 = 该记录所属的 project: 键），并带上屏蔽自己的 id 做精确匹配。
+       * 工作区级 = 当前会话的项目键，而不是被屏蔽记录所属的作用域）。
        * 面板不靠 agent 反推层级 —— 那条屏蔽可能来自父会话，反推会删错文件。
        */
       const unblock = async (rec) => {
         const level = rec.blockedLevel === 'workspace' ? 'workspace' : 'session'
-        const workspace = typeof rec.scope === 'string' && rec.scope.startsWith('project:') ? rec.scope : ''
         const value = await api('blocks', {
           level,
           session: sessionId,
@@ -6968,7 +6969,9 @@ window.__ModuleLoader__.load({
           return windows ? raw.toLowerCase() : raw
         }
         const wanted = normalized(cwd)
-        const match = items.find((item) => typeof item?.path === 'string' && normalized(item.path) === wanted)
+        const matches = items.filter((item) => typeof item?.path === 'string' && normalized(item.path) === wanted)
+        if (matches.length > 1) return undefined // 同主目录不能猜项目，也不能退回 cwd
+        const [match] = matches
         if (match && typeof match.workspaceId === 'string' && match.workspaceId !== '') {
           return { workspaceId: match.workspaceId }
         }
@@ -7000,14 +7003,9 @@ window.__ModuleLoader__.load({
       if (request === undefined) return null
       const result = await sessions.create(request)
       if (!result) return null
-      let sessionId
-      if (result.ok === false) {
-        sessionId = result.error?.code === 'session/workspace-attach-failed'
-          ? result.error?.details?.sessionId : undefined
-        if (!sessionId) throw new Error(result.error?.message ?? 'create session failed')
-      } else {
-        sessionId = result.value?.sessionId ?? result.sessionId ?? (typeof result === 'string' ? result : undefined)
-      }
+      // 挂接失败时即使有 sessionId 也不能继续：会话并不属于目标项目。
+      if (result.ok === false) throw new Error(result.error?.message ?? 'create session failed')
+      const sessionId = result.value?.sessionId ?? result.sessionId ?? (typeof result === 'string' ? result : undefined)
       if (!sessionId) return null
       if (typeof uiWorkspace.openSession === 'function') uiWorkspace.openSession(sessionId)
       const live = await waitForSessionPrompt(ctx, sessionId)

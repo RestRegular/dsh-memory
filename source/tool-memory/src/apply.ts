@@ -23,7 +23,7 @@ import {
   type ToolSpec,
 } from './index.ts'
 import { renderBlockResult, renderGetResult, renderHooksResult, renderListResult, renderScopesResult, renderSearchResult } from './render.ts'
-import { resolveCurrentScopes, scopeDisplayName, sessionShortId, type ScopeKey } from '../../memory-local/src/scope.ts'
+import { scopeDisplayName, sessionShortId, type ScopeKey } from '../../memory-local/src/scope.ts'
 
 export const name = 'dsh-tool-memory'
 export const inject = ['tools', 'memory']
@@ -56,11 +56,6 @@ function sessionIdOf(exec: unknown): string | undefined {
 
 export function apply(ctx: any, config: ToolMemoryConfig = {}) {
   const memory = ctx.memory as MemoryToolService
-  /** 调用时的项目键:显式配置 > 会话 cwd > 进程 cwd。 */
-  const projectScopeFor = (exec: unknown): string => {
-    if (config.projectScope !== undefined) return config.projectScope
-    return resolveCurrentScopes((exec as { agent?: unknown } | undefined)?.agent).project
-  }
   /**
    * 惰性取注入半边的去重服务:apply 执行时它可能还没 provide(两边不保证顺序),
    * 所以每次工具执行时再 ctx.get,而不是在 apply 里取样(见记忆里的冷启动丢注册坑)。

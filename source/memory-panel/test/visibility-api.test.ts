@@ -38,6 +38,25 @@ function makeService(dir) {
   return new LocalMemoryService({ storeDir: dir, scopes: { global: true, project: true } })
 }
 
+test('多目录工作区：权限和绑定按登记项目，不把 cwd 加入默认范围', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-panel-workspace-'))
+  const svc = makeService(dir)
+  t.after(() => { svc.flushSync(); rmSync(dir, { recursive: true, force: true }) })
+  svc.setWorkspaceRegistry(() => ({ resolveBySession: () => ({ id: 'P', defaultEnvironmentId: 'E' }) }))
+  const ctx = ctxWith(svc, { id: 's1', header: { id: 's1', cwd: '/repo' } })
+  const key = 'project:workspace:P'
+  const res = fakeRes()
+  await handleRequest(ctx, ROUTE, get(`${ROUTE}/visibility?session=s1`), res)
+  assert.equal(res.out.body.value.workspace, key)
+  assert.deepEqual(res.out.body.value.scopes.map(row => row.scope), ['session:s1', key, 'global'])
+  const written = fakeRes()
+  await handleRequest(ctx, ROUTE, post(`${ROUTE}/bindings`, { session: 's1', bindings: ['directory:/docs'] }), written)
+  assert.equal(written.out.status, 200)
+  const other = fakeRes()
+  await handleRequest(ctxWith(svc, undefined), ROUTE, get(`${ROUTE}/visibility?session=s2`), other)
+  assert.deepEqual(other.out.body.value.defaults, ['session:s2', key, 'global', 'project:/docs'])
+})
+
 test('面板 /visibility:GET 返回自己的覆盖、生效策略与默认范围目录', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-panel-visibility-'))
   const svc = makeService(dir)

@@ -51,7 +51,7 @@ JSONL 落盘 · 本机向量检索 · 七个模型工具 · 自动召回 · 硬�
 | **规则代码（0.35.0）** | 规则记忆可附带脚本，插件在三个时机运行：**保存前校验**（`before-save`，返回 `{ok:false,message}` **直接拒绝保存**并把理由回给模型）、**保存后观察**（`after-save`，不阻断）、**注入前解析**（`before-inject`，改写正文或丢弃）。通过 `memory_save` 的 `hookCode` / `hookPhase` 随规则登记，或用 `memory_hooks` 工具单独管理。代码存在 `<storeDir>/hooks.json`，**不进检索 / 摘要 / 召回**；在 node:vm 沙箱里同步运行（无 `require` / `process` / 网络、禁用 `eval`、120ms 超时），脚本崩溃只告警不阻断。**首次保存或改代码要用户批准一次**（按代码指纹记账，改一个字符重新批准），未批准的代码永不执行。面板「规则代码」页可逐行查看 / 编辑 / 试跑 / 启停，用户自己保存的代码视为已批准 |
 | **记忆权限** | 输入框旁的「记忆权限」按钮设置本会话可读的作用域 + 限制等级（绝对 / 普通 / 无限制）；每个作用域一行就是一条设置：**勾选**表示本会话可访问，行内**【绑定】/【可读】/【可写】**控制工作区默认可见与读写权限——**【绑定】点一下立即保存**（0.25.13 起），绑定到当前工作区后新会话默认可见，可读 / 可写独立影响工具读写；Agent 通过 `memory_scopes request` 申请到的范围外授权**也用勾选呈现**（名称右边挂一个「AI」气泡，样式与你自己勾选的行区分开），取消勾选只是草稿，**点「保存」才真正撤销**（0.25.4 起），且按钮数字 / 「已选」都把 AI 授权算进去（0.25.5 起）并**实时轮询**——浮窗关着，Agent 刚拿到的授权也会让按钮数字自己变（0.25.6 起）；**整张作用域卡片都能点选**，点名称 / 计数 / 留白等同点勾选框（0.25.7 起），本会话那一行直接叫「**session:当前会话**」（0.25.8 起，0.25.10 起带类型前缀）；**所有作用域名都以 `global:` / `project:` / `session:` / `custom:` 开头**（0.25.10 起）；浮窗挂在页面根层，不会被输入框上方的浮动按钮盖住（0.25.8 起）；Agent 及其子 Agent 都按它检索、注入与 `memory_get` |
 | **修正版编辑** | 面板里编辑一条记忆 = 新建一条修正版并通过 `supersedes` 指向旧记录，旧记录不原地修改；记录页「是否被修正」筛选默认隐藏旧版本，可切到全部 / 只看已修正 |
-| **归档（0.32.0）** | **会话作用域**随会话归档冻结（0.30.0）；**项目作用域**绑定工作区路径，归档记录持久化在 `archive/project.json`。工作区从侧边栏移除 → 归档条目转 `dormant`（记忆保留、不参与检索）；重新加入 → **自动解除归档**（实时读宿主 `workspaceRegistry`，5 秒节流对账）。`global` / 自定义作用域**拒绝归档**（`SCOPE_NOT_ARCHIVABLE`）。归档不是权限：没有审批通道、`requestable=false`，面板可手动「解除归档」 |
+| **归档（0.32.0）** | **会话作用域**随会话归档冻结（0.30.0）；**项目作用域**按工作区 ID（旧域按目录）对账，归档记录持久化在 `archive/project.json`。工作区从侧边栏移除 → 归档条目转 `dormant`（记忆保留、不参与检索）；同一身份重新出现 → **自动解除归档**（实时读宿主 `workspaceRegistry`，5 秒节流对账）。`global` / 自定义作用域**拒绝归档**（`SCOPE_NOT_ARCHIVABLE`）。归档不是权限：没有审批通道、`requestable=false`，面板可手动「解除归档」 |
 | **屏蔽（0.32.0）** | Agent 用 `memory_block` 主动降噪：被屏蔽的作用域 / 记录不再出现在检索、注入、规则段、过程段与目录里，**数据一字不改**，`unblock` 立刻复原。存储 `blocks/session/<id>.json` / `blocks/workspace/<sha1>.json`。**审批矩阵**：按作用域屏蔽 → 弹审批；工作区级 → 弹审批；目标是硬性规则（`kind='rule'`）→ **一律弹审批，即使按 id**；只有「会话级 + 按记录 id/前缀 + 不是规则」静默生效。被屏蔽的作用域**拒绝 Agent 写入**（`SCOPE_BLOCKED`），避免写进去自己看不见。**0.34.0 起它真的会被用起来**：常驻策略段、摘要头部、召回头部都点名 `memory_block` 并给出「无关条目就屏蔽，屏蔽是降噪不是清理」的口径（此前三处只提 `memory_forget`，等于把降噪指到了删除上） |
 | **范围外审批** | 普通限制下，`memory_search` 撞到可见域外的记忆**默认只返回作用域清单**（名字 / 条数 / 用途，不含任何条目内容与摘要，0.28.0 起），不自动弹审批；Agent 确认某个作用域的用途确实相关后，带 `requestApproval=true` 重发查询才会发起审批。另一条路是 `memory_scopes request`（申请整个作用域的本会话权限）。发起后，审批卡在**对应会话的输入框上方**出现（样式与系统权限审批一致）：展示工具、Agent 说明、查询关键词与范围外记忆摘要，支持逐条勾选 / 全选 / 取消全选（「允许选中的 N 条」或整单「允许一次」）或「拒绝」；点记忆 ID 直接跳到面板「记录」页并展开该条。**0.25.14 起**审批等待期间还会像系统审批 / ask 工具一样，在该会话的侧边栏行显示黄色圆点与「待审批」（含后台会话；回答或超时后撤销），其它插件也能从宿主 `uiSession.sessionStatus` 读到这条阻塞 |
 | **上下文去重** | `memory_search` / `memory_list` 返回过的条目记进会话上下文状态；同一版本再次命中只回记忆 ID（`memory_search` 的裸 ID 与带摘要条目之间空一行），并提示用 `memory_get` 取全文（内容更新后重新给摘要） |
@@ -324,11 +324,12 @@ memory_list({ "since": "2026-11-01T00:00:00Z", "timeField": "createdAt", "descri
 | 写法 | 含义 |
 | --- | --- |
 | 省略 / `session` | **当前会话**（子代理共享父会话；拿不到会话信息时回退当前项目） |
-| `project` | 当前工作区（键是 `project:<cwd>`） |
-| `path` + 可选 `scope` | 指定工作区目录；`scope` 成为这个项目作用域的显示名（别名） |
+| `project` | 当前项目：有环境的 DSH 工作区用 `project:workspace:<id>`，旧宿主和未分组会话回退 `project:<cwd>` |
+| `workspace:<id>` / `directory:<绝对路径>` | 指定工作区 / 目录域；只是键的简写，不绕过权限检查 |
+| `path` + 可选 `scope` | 显式选择目录域，`scope` 是它的别名；不是多目录项目的整体记忆 |
 | `global` | 所有项目共享 |
 | `handbook`、`项目笔记` … | 自定义作用域，首次 `memory_save` 自动创建（Agent 创建时必须带 `scopeDescription`） |
-| `session:<id>` / `project:<path>` | 显式钉住某个会话 / 工作区 |
+| `session:<id>` / `project:<path>` | 显式钉住某个会话 / 目录域 |
 | `all` / `*` | **只在读取时可用**：跨所有已发现作用域 |
 
 **参数写法与展示名（0.26.0）**：自定义作用域传**裸名**（`handbook`）。工具输出 / 注入摘要 / 面板里看到的
@@ -338,9 +339,14 @@ memory_list({ "since": "2026-11-01T00:00:00Z", "timeField": "createdAt", "descri
 `memory_scopes` 目录行形如 `custom:handbook（handbook）`，括号里就是该传的键；旧 grants 文件里遗留的
 `custom:` 键在读取时也会自动折回裸键，不需要手工清理。
 
-项目作用域的身份永远是 `project:<绝对路径>`，别名只影响显示与引用，不迁移数据。
-同一路径重复用同一个名字是幂等的；换名字会覆盖原别名；另一个路径抢同一个名字会被拒绝
-（`SCOPE_NAME_TAKEN`）。
+**DSH 0.4 多目录升级**：默认由注册表的会话归属决定当前项目。调换主目录不改变项目记忆，
+同目录的不同工作区也不会自动互读。附加目录不等于授权；需共享时显式绑定或配置会话读写权限。
+项目被移除再创建会得到新 ID，不会自动恢复原项目权限。别名只影响展示和引用，不迁移数据。
+
+**升级前先检查旧库**：插件不会自动把 `project:<绝对路径>` 的历史记录、绑定或屏蔽归给某个 ID。
+要延用旧路径逻辑，可先设置插件顶层 `workspaceIdentity: path`（默认 `auto`）。切换到 ID 前停机备份，
+按[离线迁移说明](https://github.com/RestRegular/dsh-memory/blob/main/docs/workspace-migration.md)预览并生成独立副本；
+共享路径保留为目录域。范围外记录需正常申请授权。显式绑定的其他项目可参与常规检索，但不算本项目的行为召回范围。
 
 **编辑用途与别名（0.29.0）**：Agent 用 `memory_scopes({ action: "edit", scope, scopeDescription?, scopeName? })`
 —— `scopeDescription` 是那句用途（空串 = 清空，回退到按类型的默认描述），`scopeName` 是别名（空串 = 移除；
@@ -639,7 +645,7 @@ token 只会进发往 `api.github.com` 的 `Authorization` 头：模型下载源
 | `<storeDir>/projects/<sha1(scope)>.jsonl` | 其它作用域（会话 / 项目 / 自定义）；文件名是 scope 键的 SHA-1，路径分隔符无法穿越 |
 | `<storeDir>/projects/<sha1(scope)>.vec` | 向量边车；首行 `#<model>\t<dims>\t<pooling>`，后面每行 `id\t<base64 向量>` |
 | `<storeDir>/settings.json` | 面板设置（覆盖配置文件里的默认值） |
-| `<storeDir>/scopes.json` | 项目作用域别名（显示名 → `project:<路径>`） |
+| `<storeDir>/scopes.json` | 作用域键 → 别名与更新时间 |
 | `<storeDir>/scope-meta/<sha1(scope)>.json` | 作用域用途 / 来源 / 创建者 / 创建代次 / 初始化状态；每个作用域一个文件，删光记录也不删元数据 |
 | `<storeDir>/grants/<session>.json` | 会话级作用域授权（Agent 申请、用户批准）；只读 / 可写分开、可撤销、带作用域创建代次 |
 | `<storeDir>/approvals.jsonl` | 审批与授权生命周期审计（requested / approved / denied / timeout / granted / revoked）；只记 scope 与权限，不记记忆正文 |
@@ -653,9 +659,9 @@ token 只会进发往 `api.github.com` 的 `Authorization` 头：模型下载源
 作用域被删空后，它的 `.jsonl` 与 `.vec` 会在下一次落盘时一起移除（`global.jsonl` 例外：只清内容、留文件）。
 作用域元数据（`scope-meta/`）独立于记录：删光某个作用域的最后一条记忆，不会删除它的用途说明。
 
-scope 键有三种形态：`global`、`project:<cwd>`、`session:<会话 id>`，其余是自定义名
+scope 键包括 `global`、`project:workspace:<id>`、`project:<cwd>`、`session:<会话 id>`，其余是自定义名
 （小写折叠、内部空白折成一个空格、最长 64 字符，禁止 `:`、路径分隔符、控制字符、`..`
-与保留名 `global/project/session/all`）。**没有任何数据迁移**：旧的 `project:<cwd>` 文件继续原样读写。
+与保留名 `global/project/session/all`）。旧的 `project:<cwd>` 文件仍可按目录键访问。
 展示用的 `custom:<名字>` 不是键：0.26.0 起参数里粘进来会被自动剥掉一层前缀（`custom:` 后面仍是
 合法自定义名才行），旧的 grants / 可见范围里遗留的 `custom:` 键读取时也折回裸键。
 

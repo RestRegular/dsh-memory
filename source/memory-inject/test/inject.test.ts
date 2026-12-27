@@ -158,6 +158,9 @@ test('autoRecallScopes 只保留 global + 当前会话 + 当前工作区,排除�
     autoRecallScopes(['session:s1', 'project:D:/repo', 'global', 'handbook', 'team']),
     ['session:s1', 'project:D:/repo', 'global'],
   )
+  const base = ['session:s1', 'project:workspace:P', 'global']
+  assert.deepEqual(autoRecallScopes(['project:workspace:P', 'project:workspace:Q', 'project:/docs'], base), ['project:workspace:P'])
+  assert.equal(autoRecallScopes(['project:workspace:Q'], base), undefined)
   assert.equal(autoRecallScopes(['handbook']), undefined)
   assert.equal(autoRecallScopes(undefined), undefined)
 })
