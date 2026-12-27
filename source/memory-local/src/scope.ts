@@ -7,12 +7,13 @@
  * `project:<cwd>` 不一致 —— 读路径与写路径各说各话。现在只有一个入口:
  *
  *   normalizeScopeInput(raw)   模型/HTTP 传进来的字符串 → 规范化的 scope 或明确错误
- *   resolveCurrentScopes(agent)宿主会话上下文 → 当前会话 / 当前项目两个 key
+ *   resolveCurrentScopes(agent)解析会话及目录回退键；服务端 scopeRefs 按宿主登记覆盖项目键
  *   resolveScopeRef(...)       把上面两者的 kind 落到具体 key(读 / 写两种口径)
  *
  * 保留名与键空间:
  *   global                 所有项目共享(文件 global.jsonl)
- *   project:<cwd>          一个工作区(文件 projects/<sha1>.jsonl)
+ *   project:workspace:<id> 一个工作区（会话归属）
+ *   project:<cwd>          一个目录（旧宿主/未分组回退）
  *   session:<id>           一个会话(同一个 projects/<sha1>.jsonl 体系)
  *   <自定义名>              自由命名,内部键仍是自定义名本身
  * 三者都由 `scopeFileName()` 映射到文件名,因此**自定义名里出现 ':' 一律拒绝**,否则
@@ -26,6 +27,9 @@ import { isCustomScopeKey } from './store.ts'
 
 /** 作用域键:除 'global' 外的形态由 resolveCurrentScopes / normalizeScopeInput 产生。 */
 export type ScopeKey = string
+
+// 保留 project: 分类、授权和磁盘格式；绝对路径不可能以 workspace: 开头。
+export const WORKSPACE_PREFIX = 'project:workspace:'
 
 export type ScopeKind = 'global' | 'project' | 'session' | 'custom'
 
@@ -147,6 +151,20 @@ export function normalizeScopeInput(raw: string | undefined | null): NormalizeSc
   if (lower === 'project') return { ok: true, kind: 'current-project' }
   if (lower === 'session') return { ok: true, kind: 'current-session' }
   if (lower === 'all') return { ok: true, kind: 'all' }
+  if (lower.startsWith('workspace:') || lower.startsWith(WORKSPACE_PREFIX)) {
+    const id = value.slice(lower.startsWith('workspace:') ? 'workspace:'.length : WORKSPACE_PREFIX.length)
+    if (!/^[a-zA-Z0-9_-]+$/u.test(id) || WORKSPACE_PREFIX.length + id.length > MAX_PREFIXED_SCOPE_CHARS) {
+      return { ok: false, code: 'SCOPE_INVALID', message: 'invalid workspace id' }
+    }
+    return { ok: true, kind: 'project', scope: WORKSPACE_PREFIX + id }
+  }
+  if (lower.startsWith('directory:')) {
+    const path = value.slice('directory:'.length).trim()
+    if (!isAbsoluteWorkspacePath(path) || hasControlChar(path) || codePointLength(value) > MAX_PREFIXED_SCOPE_CHARS) {
+      return { ok: false, code: 'SCOPE_INVALID', message: 'directory: requires an absolute path' }
+    }
+    return { ok: true, kind: 'project', scope: `project:${canonicalWorkspacePath(path)}` }
+  }
   if (lower.startsWith('project:')) {
     const prefixed = normalizePrefixed(value, 'project')
     return prefixed.ok
@@ -191,6 +209,10 @@ export function normalizeScopeInput(raw: string | undefined | null): NormalizeSc
  */
 export function normalizeScopeKey(value: string): string {
   const trimmed = value.trim()
+  if (/^(workspace|directory):/iu.test(trimmed)) {
+    const result = normalizeScopeInput(trimmed)
+    if (result.ok && result.scope) return result.scope
+  }
   if (!trimmed.toLowerCase().startsWith('custom:')) return trimmed
   const bare = trimmed.slice('custom:'.length).trim()
   return bare === '' ? trimmed : bare
@@ -301,7 +323,8 @@ export function scopeDisplayName(scope: ScopeKey, humanName?: string): string {
  */
 export function defaultScopeDescription(scope: ScopeKey): string {
   if (scope === 'global') return '全局作用域：跨项目共享的通用事实与偏好；适合放与具体仓库无关的长期记忆。'
-  if (scope.startsWith('project:')) return '项目作用域：绑定当前工作区路径的共享记忆；同一路径下的所有会话可读写。'
+  if (scope.startsWith(WORKSPACE_PREFIX)) return '项目作用域：按工作区 ID 共享，调整环境目录不改变项目记忆。'
+  if (scope.startsWith('project:')) return '项目作用域（目录）：旧宿主和未分组会话绑定当前工作区路径；按 ID 管理的项目需显式选择此目录域。'
   if (scope.startsWith('session:')) return '会话作用域：仅本会话可见的过程记忆；换会话后经目录发现、不默认读取。'
   return '自定义作用域：按名字聚合的跨会话记忆；创建时建议用 memory_save 的 scopeDescription 写明用途。'
 }
@@ -318,7 +341,7 @@ const DRIVE_PATH = /^[A-Za-z]:[\\/]/u
 const POSIX_ABSOLUTE = /^\//u
 
 /**
- * 项目键的值是否是绝对路径。项目作用域的身份是 `project:<工作区绝对路径>`；
+ * 路径域的身份是 `project:<工作区绝对路径>`；工作区 ID 键不经这里折叠。
  * 相对名 / 别名 / 'fixed' 这类配置占位不是工作区，不能落成独立 project scope。
  * 用于把 `project:<别名>` 这类历史幽灵键折叠回真实项目域（0.61.1）。
  */
@@ -420,8 +443,8 @@ export function resolveCurrentScopes(agent: unknown, opts: { projectScope?: stri
     sessionId = undefined
   }
   const cwd = asString(header?.cwd)
-  // 项目 key 的优先级:**会话 cwd** > 显式配置的 projectScope > process.cwd()。
-  // cwd 必须排第一:`session.header.cwd` 是宿主给的"canonical primary workspace",
+  // 仅用于未分组或旧宿主回退：会话 cwd > 显式 projectScope > process.cwd()。
+  // cwd 必须优先于进程目录：它是会话自己的目录，不是工作区身份，
   // 而 DSH 服务进程的 process.cwd() 是**profile 目录**(~/.dsh/profiles/<name>),
   // 与工作区无关 —— 0.5.5 及以前把 `project:${process.cwd()}` 当成"配置"先传进来,
   // 结果所有项目的项目级记忆都挤进同一个桶,`project:` 这个作用域等于失效。

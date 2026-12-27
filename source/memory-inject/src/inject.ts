@@ -41,6 +41,7 @@ export const defaultInjectConfig: InjectConfig = {
 export interface InjectMemoryService {
   search(input: unknown): Promise<MemoryHit[]>
   resolveReadScopes?(agent: unknown): string[]
+  defaultScopes?(agent: unknown): string[]
   /**
    * 显式「记忆可见范围」覆盖(undefined = 未设置)。设置后它就是完整白名单:
    * 不并入 inject.extraScopes,也不追加 fork 父会话。
@@ -83,9 +84,10 @@ export function normalizeExtraScopes(raw: readonly string[], warn: (message: str
  * 或 fork 父会话);但行为信号触发的自动召回只认这三个标准范围,不把额外自定义
  * 作用域 / 父会话一起搜进来。没有可用范围时返回 undefined,调用方跳过自动召回。
  */
-export function autoRecallScopes(scopes: readonly string[] | undefined): string[] | undefined {
+export function autoRecallScopes(scopes: readonly string[] | undefined, defaults?: readonly string[]): string[] | undefined {
   if (scopes === undefined) return undefined
-  const out = scopes.filter((scope) =>
+  // project: 也可能是显式绑定的其他工作区或目录。只取已授权范围与当前基础集合的交集。
+  const out = scopes.filter(scope => defaults ? defaults.includes(scope) :
     scope === 'global' || scope.startsWith('session:') || scope.startsWith('project:'))
   return out.length > 0 ? out : undefined
 }

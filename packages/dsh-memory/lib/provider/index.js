@@ -27,9 +27,11 @@ import {
   resolveCurrentScopes,
   scopeKind,
   scopeTier,
+  WORKSPACE_PREFIX,
   writeScopeForDefault,
                 
 } from './scope.js'
+import { workspaceOwner,                        } from './workspace.js'
 import { ScopeNames } from './scope-names.js'
 import {
   SessionVisibilityStore,
@@ -134,6 +136,8 @@ function isInside(parent        , child        )          {
   const rel = relative(resolve(parent), resolve(child))
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
+
+
 
                                     
                                                   
@@ -906,7 +910,7 @@ export class LocalMemoryService                             {
           llmInvoke                   = null
   /** 写路径的默认口径(tools.defaultScope);'session' 拿不到会话时回退 project。 */
           defaultWriteScope                                   = 'session'
-  /** 显式配置的项目 scope 键(未配置 = undefined,由 resolveCurrentScopes 按会话 cwd 决定)。 */
+  /** 注册表和会话路径都不可用时的项目键。 */
           projectScope                         
   /** 上次发现磁盘 scope 的时间(限流用;0 = 还没发现过)。 */
           discoveredAt = 0
@@ -960,14 +964,15 @@ export class LocalMemoryService                             {
    * 宿主侧 apply.ts 注入;旧宿主 / 测试里没有时退化为只看当前会话。
    */
           sessionLookup                                       
+          workspaceRegistry
   /**
    * 宿主归档会话查询（0.30.0）：`workspaceRegistry.archivedSessionIds` 的惰性读取。
    * 宿主侧 apply.ts 注入；没有时按「没有归档」处理（纯本地 / 测试环境）。
    */
           archivedLookup                                                   
   /**
-   * 宿主工作区存在性查询（0.32.0）：`workspaceRegistry.resolveByPath` / `list()`
-   * 的惰性读取。返回 undefined = 宿主服务不可用，此时**不改动**归档状态。
+   * 宿主工作区存在性查询：按需同步读取工作区及环境清单。
+   * 返回 undefined = 宿主服务不可用，此时不改动归档状态。
    */
           workspaceExists                                                      
   /** 上一次归档对账的时间（节流用）。 */
@@ -1019,7 +1024,7 @@ export class LocalMemoryService                             {
     // project 与 global 这两个稳定作用域。其余按需 peek/loadDiscovered。
     // eager 只加载"已存在"的 scope(peek),不会为不存在的 scope 建空文件。
     // 项目键此刻还看不到会话(没传 agent),所以这里只能预载"没有显式配置时的兜底键"
-    // (= project:<process.cwd()>);真正的项目键在每次调用时按会话 cwd 解析。
+    // (= project:<process.cwd()>);真正的项目键在每次调用时按会话归属解析。
     const eager                = []
     if (this.cfg.projectEnabled) eager.push(this.defaultProjectScope)
     if (this.cfg.globalEnabled) eager.push('global')
@@ -2130,7 +2135,7 @@ export class LocalMemoryService                             {
 
   /**
    * 当前项目键(诊断/测试用)。没有会话时就是兜底键 —— 真实调用请用 `scopeRefs(agent)`,
-   * 那里的优先级是 会话 cwd > 显式配置 > process.cwd()。
+   * 那里的优先级是工作区 ID > 会话 cwd > 显式配置 > process.cwd()。
    */
   get activeProjectScope()              {
     return this.defaultProjectScope
@@ -2197,9 +2202,20 @@ export class LocalMemoryService                             {
     return requested                // 具体键(project:/session:/自定义名)由工具层 normalize 后传入
   }
 
-  /** agent 上下文 → { session?, project }(会话能否用由调用方按 scopes.session 决定)。 */
+  /** 按会话查实时归属，不能用环境里的任一目录推断权限。 */
+  setWorkspaceRegistry(get                                     )       {
+    this.workspaceRegistry = get
+  }
+
   scopeRefs(agent         )                                                  {
-    return resolveCurrentScopes(agent, { projectScope: this.projectScope })
+    const refs = resolveCurrentScopes(agent, { projectScope: this.projectScope })
+    const id = this.rawSessionIdOf(agent)
+    if (id && this.workspaceRegistry) {
+      const header = (agent                                                                          ).session?.header
+      const owner = workspaceOwner(this.workspaceRegistry(), id, header, this.sessionLookup)
+      if (owner) refs.project = owner
+    }
+    return refs
   }
 
   /**
@@ -2338,11 +2354,7 @@ export class LocalMemoryService                             {
     if (!force && now - this.archiveReconciledAt < ARCHIVE_RECONCILE_INTERVAL_MS) return []
     this.archiveReconciledAt = now
     if (this.workspaceExists === undefined) return []
-    return this.archive.reconcile((scope) => {
-      const present = this.workspaceExists?.(scope)
-      // undefined = 宿主不可用：把"未知"当作"还在"，避免误删用户的归档。
-      return present !== false
-    })
+    return this.archive.reconcile(this.workspaceExists)
   }
 
   /**
@@ -2711,7 +2723,7 @@ export class LocalMemoryService                             {
     return written
   }
 
-  /** 当前工作区 key(= 会话 cwd 解析出的 project scope)。 */
+  /** 绑定、屏蔽和记忆统一使用当前项目键。 */
   workspaceKeyFor(agent         )              {
     return this.scopeRefs(agent).project
   }
@@ -3066,7 +3078,9 @@ export class LocalMemoryService                             {
         ? this.sessionChain(input.sessionId)
         : []
       for (const sessionId of sessionIds) blocks.push(...this.blocks.list('session', sessionId))
-      for (const scope of input.scopes ?? []) {
+      const owner = input.sessionId && workspaceOwner(this.workspaceRegistry?.(), input.sessionId, undefined, this.sessionLookup)
+      // 绑定的其他项目不拥有当前会话，不能用它们的屏蔽过滤本项目。
+      for (const scope of owner ? [owner] : input.scopes ?? []) {
         const key = this.canonicalScope(scope)
         if (!key.startsWith('project:')) continue
         blocks.push(...this.blocks.list('workspace', key))
@@ -3168,10 +3182,24 @@ export class LocalMemoryService                             {
    *   - **会话级** → 只影响本会话，不弹审批；
    *   - **工作区级** → 影响该工作区所有会话（含历史与将来），一律弹审批。
    */
-  async requestBlock(agent         , input                    )                             {
+  requestBlock(agent         , input                    )                             {
+    return this.applyBlock(agent, input)
+  }
+
+  /** 仅供用户面板直接操作。不要改写共享服务上的审批方法，也不要把项目键伪装成 cwd。 */
+  blockFromPanel(key        , input                    )                             {
+    if (input.level === 'workspace') {
+      const workspace = this.canonicalScope(key)
+      if (!workspace.startsWith('project:')) throw memoryError('SCOPE_INVALID', '需要项目键')
+      return this.applyBlock(undefined, input, workspace)
+    }
+    return this.applyBlock({ session: { id: key } }, input, key)
+  }
+
+          async applyBlock(agent         , input                    , panelKey         )                             {
     const level             = input.level === 'workspace' ? 'workspace' : 'session'
     const sessionId = this.rawSessionIdOf(agent)
-    const workspace = this.blockWorkspaceKey(agent)
+    const workspace = level === 'workspace' ? panelKey ?? this.blockWorkspaceKey(agent) : ''
     if (sessionId === undefined && level === 'session') {
       return { outcome: 'unavailable', blocks: [], records: [] }
     }
@@ -3209,7 +3237,7 @@ export class LocalMemoryService                             {
     // 只有「会话级 + 按记录 id / 前缀 + 不是规则」这一种不审批：影响面只有本会话的
     // 一条记录，模型自己就能撤销，弹卡只会打断工作流。
     const needsApproval = scopeTarget !== undefined || level === 'workspace' || containsRule
-    if (needsApproval) {
+    if (needsApproval && panelKey === undefined) {
       const items                           = scopeTarget !== undefined
         ? [{
             id: scopeTarget,
@@ -4778,7 +4806,7 @@ export class LocalMemoryService                             {
 
   /**
    * 设置 / 移除作用域别名（0.29.0）。别名只影响**显示与引用**，不改变作用域键：
-   * 项目作用域的身份永远是 `project:<绝对路径>`，自定义作用域永远是名字本身。
+   * 项目键由工作区 ID 或旧目录决定，自定义作用域键是名字本身。
    *
    * - 非空名字 → `ScopeNames.claim`（统一校验、去重；重名报 SCOPE_NAME_TAKEN）；
    * - 空串 / undefined → 移除别名，显示名回退到键本身（项目路径 / 自定义名）；
@@ -4837,7 +4865,8 @@ export class LocalMemoryService                             {
    * 变成两个 scope(0.11.1;读路径的键来自 resolveCurrentScopes,也走同一套规范化)。
    */
           canonicalScope(scope             )              {
-    if (scope === 'global' || scope.startsWith('session:')) return scope
+    scope = normalizeScopeKey(scope)
+    if (scope === 'global' || scope.startsWith('session:') || scope.startsWith(WORKSPACE_PREFIX)) return scope
     if (scope.startsWith('project:')) {
       const path = scope.slice('project:'.length)
       if (path === '') return scope
@@ -4864,7 +4893,7 @@ export class LocalMemoryService                             {
     }
     // 0.26.0:展示形式 `custom:<名字>` 与裸名是同一个作用域。旧数据(grants / visibility /
     // bindings)里若留下过带前缀的键,读的时候自动折回真实键,不再出现"幽灵授权"。
-    const bare = normalizeScopeKey(scope)
+    const bare = scope
     const aliased = this.names.scopeOf(bare)                           
     // 0.55.0：**真实作用域键优先于别名**。名字同时是自定义作用域键和别名的历史数据
     // （0.55.0 之前 claim 不拦）必须继续解析到那个真实的域 —— 否则该域的记录、授权、
@@ -5103,7 +5132,7 @@ export class LocalMemoryService                             {
     }
     const groups = new Map                                                                                                    ()
     for (const store of this.store.allScopes()) {
-      if (!store.scope.startsWith('project:')) continue
+      if (!store.scope.startsWith('project:') || store.scope.startsWith(WORKSPACE_PREFIX)) continue
       const path = store.scope.slice('project:'.length)
       if (path === '') continue
       // 0.61.1：别名型幽灵键 `project:<别名>`(值不是绝对路径)解析到别名指向的真实

@@ -168,7 +168,7 @@ export class ScopeArchiveStore {
    * @param exists 判断项目作用域对应的工作区当前是否还在侧边栏里。
    * @returns 本次对账里被自动解除归档的作用域。
    */
-  reconcile(exists                            )           {
+  reconcile(exists                                        )           {
     const entries = this.list()
     if (entries.length === 0) return []
     const restored           = []
@@ -177,7 +177,12 @@ export class ScopeArchiveStore {
     for (const entry of entries) {
       let present = false
       try {
-        present = exists(entry.scope) === true
+        const status = exists(entry.scope)
+        if (status === undefined) {
+          next.push(entry)
+          continue
+        }
+        present = status
       } catch {
         // 宿主服务不可用：保持现状，绝不在查询失败时改动用户的归档。
         next.push(entry)

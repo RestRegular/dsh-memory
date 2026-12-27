@@ -18,6 +18,7 @@ import { Service,              } from '@deepseek-ai/cordis'
                    
 import { LocalMemoryService,                        } from './index.js'
                                              
+import { workspacePresence,                        } from './workspace.js'
 
 export const name = 'dsh-memory-local'
 
@@ -53,29 +54,9 @@ export class CordisMemoryService extends Service {
     // （记忆仍保留、仍不参与检索），重新加入时自动解除归档。宿主没有可靠的
     // workspace 删除事件（`workspace/delete` 是 UI 层 emit），所以按需对账：
     // 装配期一次 + 每次目录/统计查询前一次（带节流，见 LocalMemoryService）。
-    this.impl.setWorkspaceExistsLookup((scope) => {
-      try {
-        const registry = ctx.get('workspaceRegistry')     
-                                                        
-                                                   
-                     
-        if (registry === undefined) return undefined
-        const path = scope.startsWith('project:') ? scope.slice('project:'.length) : ''
-        if (path === '') return undefined
-        if (typeof registry.resolveByPath === 'function') {
-          return registry.resolveByPath(path) !== undefined
-        }
-        const list = registry.list?.()
-        if (!Array.isArray(list)) return undefined
-        const wanted = path.replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase()
-        return list.some((item) => {
-          const itemPath = typeof item?.path === 'string' ? item.path : ''
-          return itemPath.replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase() === wanted
-        })
-      } catch {
-        return undefined
-      }
-    })
+    const registry = () => ctx.get('workspaceRegistry')
+    if (config.workspaceIdentity !== 'path') this.impl.setWorkspaceRegistry(registry)
+    this.impl.setWorkspaceExistsLookup(scope => workspacePresence(registry(), scope))
     try {
       this.impl.reconcileArchivedScopesNow()
     } catch {
@@ -388,6 +369,10 @@ export class CordisMemoryService extends Service {
   /** Agent 请求屏蔽（0.32.0；审批矩阵在 provider 里）。 */
   requestBlock(agent         , input                                                   )                                                 {
     return this.impl.requestBlock(agent, input)
+  }
+
+  blockFromPanel(key        , input                                                     ) {
+    return this.impl.blockFromPanel(key, input)
   }
 
   /** 注入设置(面板「设置」标签页读它)。 */
@@ -713,10 +698,7 @@ export function apply(ctx         , config                    = {}) {
   class ScopedMemoryService extends CordisMemoryService {
     constructor(ctx2         ) {
       super(ctx2, config)
-      // 写路径默认口径来自 tools 小节(defaultScope 缺省 = 会话)。项目键**只在显式配置**
-      // 时才固定下来;缺省由每次调用的 `session.header.cwd` 解析(那才是工作区)。
-      // 以前这里写成 `?? project:${process.cwd()}`,而 DSH 服务进程的 cwd 是 profile 目录,
-      // 等于把"当前项目"钉成了 profile —— 项目级记忆于是跨项目混在一起。
+      // 当前项目优先从注册表解析；显式 projectScope 仅作为拿不到目录时的兜底。
       const tools = (config                                                                                          ).tools
       if (tools?.projectScope !== undefined) this.impl.setProjectScope(tools.projectScope               )
       if (tools?.defaultScope !== undefined) this.impl.setDefaultScope(tools.defaultScope)

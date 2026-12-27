@@ -11,8 +11,8 @@
  * resolveReadScopes/resolveWriteScope —— 这里**不再**有任何"smoothing over"式的静默回退。
  */
                                              
-import { isAbsolute, resolve } from 'node:path'
-import { canonicalWorkspacePath, defaultScopeDescription, normalizeScopeInput, resolveScopeRef } from '../provider/scope.js'
+import { resolve } from 'node:path'
+import { canonicalWorkspacePath, isAbsoluteWorkspacePath, defaultScopeDescription, normalizeScopeInput, resolveScopeRef } from '../provider/scope.js'
 import { searchScopes } from '../provider/scope-search.js'
 import { resolveTimeWindow, withinTimeWindow,                 } from '../provider/time-filter.js'
 
@@ -525,7 +525,7 @@ import { resolveTimeWindow, withinTimeWindow,                 } from '../provide
  
 
 const SCOPE_DESCRIPTION =
-  "省略=当前会话；'global'=所有项目共享；'project'=当前工作区；其他任意名称=自定义作用域"
+  "省略=当前会话；'global'=所有项目共享；'project'=当前项目（优先工作区 ID）；workspace:<id> 指定项目，directory:<绝对路径> 指定目录；其他名称=自定义作用域"
   + "(memory_save 时不存在则自动创建；由 Agent 创建时必须同时提供 scopeDescription 说明用途)。"
   + "自定义作用域按裸名传（如 'dsh-plugin-dev'）；工具输出 / 摘要里看到的展示名 "
   + "'custom:<名字>' 会被自动归一成裸名，不用自己加前缀。"
@@ -623,11 +623,7 @@ function sessionIdOf(agent         )                     {
 }
 
 /**
- * 当前项目 key。优先级:**服务端解析的会话 cwd** → 显式配置 → process.cwd()。
- *
- * 服务端那一步不能省:DSH 服务进程的 process.cwd() 是 profile 目录,只有
- * `session.header.cwd` 才是工作区;而 mock / 旧 provider 没有 `projectKeyFor` 时,
- * 只能退回配置与 process.cwd()(与旧行为一致,不把测试和旧宿主打断)。
+ * 优先使用 provider 按会话归属解析出的项目键；仅旧 provider 退回配置与进程目录。
  */
 function projectKey(opts                    , service                    , agent          )              {
   const resolved = service?.projectKeyFor?.(agent)
@@ -1199,7 +1195,7 @@ function resolveWorkspacePath(raw        , agent         )         {
   if (value === '') throw new MemoryToolError('PATH_INVALID', 'path 不能为空')
   const cwd = (agent                                                            )?.session?.header?.cwd
   const base = typeof cwd === 'string' && cwd.length > 0 ? cwd : process.cwd()
-  return canonicalWorkspacePath(isAbsolute(value) ? value : resolve(base, value))
+  return canonicalWorkspacePath(isAbsoluteWorkspacePath(value) ? value : resolve(base, value))
 }
 
 export function memorySaveTool(opts                    )                                 {
@@ -1209,7 +1205,7 @@ export function memorySaveTool(opts                    )                        
     parameters: {
       content: { type: 'string', description: 'Self-contained declarative sentence, readable without context', required: true },
       scope: { type: 'string', description: `${SCOPE_DESCRIPTION};配合 path 时表示该工作区作用域的显示名（别名）` },
-      path: { type: 'string', description: '工作区目录路径；给出后写入 project:<路径>，此时 scope 用作该作用域的显示名（别名，可省略 = 用路径本身）' },
+      path: { type: 'string', description: '显式写入目录域 project:<路径>，不代表整个多目录项目；此时 scope 用作目录域别名' },
       kind: { type: 'string', enum: ['fact', 'decision', 'preference', 'procedure', 'note', 'rule', 'state'] },
       tags: { type: 'array', items: { type: 'string' } },
       importance: { type: 'number', description: '0~1, higher = more important' },

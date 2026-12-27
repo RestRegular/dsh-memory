@@ -28,7 +28,7 @@
 // scope 规范化与 provider 共用同一份实现。路径按**源码树位置**写:构建脚本的改写表
 // 会把它落成产物里的 `../provider/scope.js`(`lib/panel.js` → `lib/provider/scope.js`),
 // 在源码树里同一路径直接命中 source/memory-local/src —— 测试与真实加载都能解析。
-import { normalizeScopeInput, resolveCurrentScopes, scopeDisplayName, sessionShortId } from './provider/scope.js'
+import { WORKSPACE_PREFIX, normalizeScopeInput, resolveCurrentScopes, scopeDisplayName, sessionShortId } from './provider/scope.js'
 // 内置默认提示词（0.60.0）：设置里这些字段默认是空串（= 用默认），面板「填入默认
 // 提示词」按钮需要拿到默认长什么样，所以由服务端把同一份常量发给前端，避免两处
 // 各写一份文案然后慢慢漂移。
@@ -255,6 +255,13 @@ function fallbackScopeLabel(scope) {
  * (可复制、能区分同名会话),只是退居定位符而不是展示主体。
  */
 function scopeLabel(ctx, scope) {
+  if (scope.startsWith(WORKSPACE_PREFIX)) {
+    const id = scope.slice(WORKSPACE_PREFIX.length)
+    try {
+      const title = ctx?.get?.('workspaceRegistry')?.get?.(id)?.title
+      if (title) return `project:${title} (${id.slice(0, 8)})`
+    } catch { /* 注册表未就绪时仍显示可复制的完整键。 */ }
+  }
   if (!scope.startsWith('session:')) return scopeDisplayName(scope)
   const id = scope.slice('session:'.length)
   const short = sessionShortId(id)
@@ -682,7 +689,7 @@ function visibilityPayload(ctx, memory, sessionId) {
     }
   }
   const sessionScope = refs?.session ?? defaults.find((scope) => scope.startsWith('session:'))
-  const projectScope = refs?.project ?? defaults.find((scope) => scope.startsWith('project:'))
+  const projectScope = workspace ?? refs?.project ?? defaults.find((scope) => scope.startsWith('project:'))
   // 默认范围的**基础集合** = 会话 + 项目 + global。它们天然包含在默认范围里,
   // 面板按「已绑定」展示且不可取消;工作区绑定只负责额外并入其它作用域。
   let defaultScopes = []
@@ -1201,30 +1208,13 @@ async function handle(ctx, routePath, req, res) {
         writeJson(res, { ok: true, value: { removed } })
         return
       }
-      if (typeof memory.requestBlock !== 'function') throw new ApiError(501, 'NOT_SUPPORTED', 'provider 未提供屏蔽接口（请升级 @restregular/dsh-memory）')
-      // 面板是用户本人操作：审批在 UI 里已经点过一次，这里带一个已允许的审批答复。
-      const original = memory.requestOutOfScope
-      memory.requestOutOfScope = async () => ({ outcome: 'allowed-once' })
-      // workspace 参数是**作用域键**（project:<路径>）；provider 从会话 cwd 反推项目键，
-      // 所以这里必须脱掉 project: 前缀，否则会拼成 project:<cwd>/project:<路径>。
-      const workspacePath = workspace.startsWith('project:') ? workspace.slice('project:'.length) : workspace
-      let result
-      try {
-        result = await memory.requestBlock(
-          level === 'session'
-            ? { session: { header: { id: sessionId } } }
-            : { session: { header: { id: sessionId, cwd: workspacePath } } },
-          {
-            ...(typeof body?.scope === 'string' && body.scope !== '' ? { scope: body.scope } : {}),
-            ...(typeof body?.id === 'string' && body.id !== '' ? { id: body.id } : {}),
-            level,
-            tool: 'panel',
-            description: typeof body?.reason === 'string' ? body.reason : undefined,
-          },
-        )
-      } finally {
-        memory.requestOutOfScope = original
-      }
+      if (typeof memory.blockFromPanel !== 'function') throw new ApiError(501, 'NOT_SUPPORTED', '请升级记忆 provider')
+      const result = await memory.blockFromPanel(target, {
+        ...(typeof body?.scope === 'string' && body.scope !== '' ? { scope: body.scope } : {}),
+        ...(typeof body?.id === 'string' && body.id !== '' ? { id: body.id } : {}),
+        level,
+        reason: typeof body?.reason === 'string' ? body.reason : undefined,
+      })
       writeJson(res, { ok: true, value: result })
       return
     }
